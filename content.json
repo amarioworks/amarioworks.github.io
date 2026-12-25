@@ -89,5 +89,62 @@
   "descriptions": {
     "Handmade/Cutting Boards": "End-grain and edge-grain boards in walnut, maple and cherry. Finished with food-safe oil and wax.",
     "Furniture & Cabinetry/Dining Tables": "Solid hardwood tables built to seat your family for generations. Every top is hand-selected and flattened in the shop."
+  },
+  "shop": {
+    "title": "Shop",
+    "intro": "Ready-to-order pieces in standard sizes. Pick your size and wood, and we'll make it for you.",
+    "products": [
+      {
+        "id": "cutting-board",
+        "name": "Cutting board",
+        "text": "A solid hardwood cutting board, finished with food-safe oil.",
+        "image": "",
+        "options": [
+          "Size: Small 8″ × 12″ | Medium 10″ × 14″ | Large 12″ × 18″ | Extra large 14″ × 20″",
+          "Wood: Maple | Walnut | Cherry"
+        ]
+      },
+      {
+        "id": "catch-all-tray",
+        "name": "Catch-all tray",
+        "text": "A carved tray for keys, coins and everyday things.",
+        "image": "",
+        "options": [
+          "Shape: Rectangle | Square | Round | Oval",
+          "Size: Small 6″ | Medium 8″ | Large 10″",
+          "Wood: Maple | Walnut | Cherry"
+        ]
+      },
+      {
+        "id": "serving-board",
+        "name": "Serving board",
+        "text": "A long board with a handle for bread, cheese and charcuterie.",
+        "image": "",
+        "options": [
+          "Size: Medium 8″ × 18″ | Large 9″ × 24″",
+          "Wood: Maple | Walnut | Cherry"
+        ]
+      },
+      {
+        "id": "coasters",
+        "name": "Coaster set",
+        "text": "Hardwood coasters, sold as a set.",
+        "image": "",
+        "options": [
+          "Set: Set of 4 | Set of 6",
+          "Shape: Round | Square",
+          "Wood: Maple | Walnut | Cherry"
+        ]
+      }
+    ],
+    "_how_to_edit": "Each product has a name, text, image (a file name in the repo, or empty) and options. Each option line is: Group name: Choice | Choice | Choice. Add a price with = like: Small 8 x 12 = 45. Prices of the chosen options add up; with no prices the page says Price on request."
+  },
+  "featured": [],
+  "_how_to_feature": "To pick the best pictures for the home page, list their file names under featured, in the order you want them, for example: [\"walnut-table.jpg\", \"oak-vanity.jpg\"]. Leave it empty to show the first photo of each project.",
+  "plans": {
+    "title": "Woodworking plans",
+    "intro": "Build it yourself. Free plans and detailed paid plans are on the way.",
+    "free": [],
+    "paid": []
   }
 }

@@ -251,6 +251,8 @@
     try { isCab() ? buildCabinet() : buildFurniture(); } catch (err) { console.error(err); }
     R3.sc.add(G);
     const bb = new THREE.Box3().setFromObject(G), size = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3()), R = Math.max(size.x, size.y, size.z);
+    const darkUI = document.documentElement.dataset.theme === "dark";
+    R3.floor.material.color.set(darkUI ? "#26282c" : "#d9d4cc").convertSRGBToLinear(); R3.wall.material.color.set(darkUI ? "#4a4c50" : "#ece8e1").convertSRGBToLinear();
     R3.floor.scale.setScalar(R * 1.6); R3.floor.position.set(c.x, c.y, -0.02);
     R3.wall.visible = !!S._wall;
     if (S._wall) { R3.wall.scale.set(S._wall.W + 400, Math.max(108, S._wall.H + 30), 1); R3.wall.position.set(0, S._wall.yBack + 0.05, Math.max(108, S._wall.H + 30) / 2); R3.wall.rotation.x = Math.PI / 2; R3.wall.material.side = THREE.DoubleSide; }
@@ -284,7 +286,7 @@
     view.addEventListener("wheel", (e) => { e.preventDefault(); R3.dist = Math.min(R3.maxD || 2000, Math.max(R3.minD || 10, R3.dist * Math.exp(e.deltaY * 0.001))); draw(); }, { passive: false });
   }
   function snapshot() {
-    return new Promise((res) => { draw(); const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height; const x = out.getContext("2d"); x.fillStyle = "#16181b"; x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0); out.toBlob(res, "image/jpeg", 0.9); });
+    return new Promise((res) => { draw(); const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height; const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0); out.toBlob(res, "image/jpeg", 0.9); });
   }
 
   /* ---------- UI ---------- */
@@ -508,9 +510,11 @@
     Site.loading(false);
   }
 
+  window.addEventListener("themechange", () => window.Concept && window.Concept.retheme());
   window.Concept = {
     mount(target, kind) { el = target; S = fresh(kind); render(); },
     unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
+    retheme() { if (el && S && S.open3d && R3.r && G) rebuild(true); },
     get _state() { return S; },
   };
 })();

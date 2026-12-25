@@ -425,7 +425,7 @@
     return new Promise((res) => {
       draw();
       const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height;
-      const x = out.getContext("2d"); x.fillStyle = "#16181b"; x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0);
+      const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0);
       out.toBlob(res, "image/jpeg", 0.9);
     });
   }

@@ -3,7 +3,7 @@
   const Site = window.Site = {
     content: null,
     gallery: { categories: [] },
-    edit: new URLSearchParams(location.search).has("edit"),
+    edit: false,             // the on-site editor was removed; content is changed in content.json
     pendingImages: {},       // repo path -> local preview URL (edit mode, before publish)
     afterRender: [],
     route: { view: "home" },
@@ -52,6 +52,21 @@
       const i = c.sections.indexOf("work");
       c.sections.splice(i >= 0 ? i + 1 : 0, 0, "carving");
     }
+    c.shop = c.shop && typeof c.shop === "object" ? c.shop : {};
+    c.shop.title ||= "Shop"; c.shop.intro ||= "Ready-to-order pieces in standard sizes."; if (!Array.isArray(c.shop.products)) c.shop.products = [];
+    for (const p of c.shop.products) {
+      p.id ||= String(p.name || "product").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      p.options = (p.options || []).map((o) => {
+        if (typeof o !== "string") return o;                      // "Size: Small 8x12 = 45 | Large 12x18 = 70"
+        const i = o.indexOf(":"); if (i < 1) return null;
+        const choices = o.slice(i + 1).split("|").map((part) => { const j = part.lastIndexOf("="), label = (j >= 0 ? part.slice(0, j) : part).trim(); return label ? { label, price: j >= 0 ? part.slice(j + 1).trim() : "" } : null; }).filter(Boolean);
+        return choices.length ? { name: o.slice(0, i).trim(), choices } : null;
+      }).filter(Boolean);
+    }
+    c.plans = c.plans && typeof c.plans === "object" ? c.plans : {};
+    c.plans.title ||= "Woodworking plans"; c.plans.intro ||= "Build it yourself. Free plans and detailed paid plans are on the way.";
+    for (const k of ["free", "paid"]) if (!Array.isArray(c.plans[k])) c.plans[k] = [];
+    if (!Array.isArray(c.featured)) c.featured = [];
     c.hero.tags ||= "Custom furniture · Cabinetry · CNC carving · Handmade gifts";
   }
 
@@ -64,6 +79,8 @@
     if (parts[0] === "carving") return { view: "carving" };
     if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1] };
     if (parts[0] === "tools") return { view: "tools" };
+    if (parts[0] === "plans") return { view: "plans" };
+    if (parts[0] === "shop") return parts[1] ? { view: "product", id: parts[1] } : { view: "shop" };
     if (parts[0] === "order" || parts[0] === "quote") {
       if (ORDER_ALIAS[parts[1]]) parts[1] = ORDER_ALIAS[parts[1]];
       if (parts[1] && !ORDER_CATS.some((c) => c.k === parts[1])) return { view: "order", cat: "other", like: parts[1] };   // old links: #/order/Dining Tables
@@ -85,7 +102,7 @@
         ${t("hero.text", "p", "lead")}
         <div class="hero-actions">
           <a class="btn" href="#/order">${t("hero.button")} <span class="arr">→</span></a>
-          <a class="btn ghost" href="#/carving">Design a carving</a>
+          <a class="btn ghost" href="#/shop">Shop ready-made pieces</a>
         </div>
         ${tags.length || Site.edit ? t("hero.tags", "div", "hero-tags") : ""}
       </div>
@@ -122,14 +139,15 @@
 
   const sections = {
     work: () => {
-      const all = Site.gallery.categories, any = all.some(photoCount);
-      const cats = all.filter((c) => Site.edit || photoCount(c) || !any);
+      const picks = featuredPhotos();
       return `<div class="wrap reveal">
-        <div class="section-head"><div><span class="kicker">Portfolio</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
-        <div class="cards" data-sort-group="categories">${cats.map(categoryCard).join("")}</div>
-        ${cats.length ? "" : `<div class="empty-state">${Site.edit ? "Add a category below, then open it to add photos." : "New photos coming soon."}</div>`}
-        ${slot("categories")}
-        ${cats.length && !Site.edit ? `<p style="margin-top:28px"><a class="btn ghost" href="#/work">See all photos <span class="arr">→</span></a></p>` : ""}
+        <div class="section-head"><div><span class="kicker">Featured work</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
+        <div class="featured${picks.length ? "" : " empty"}">${picks.length ? picks.map((p) => `
+          <a class="feat" href="#/work" data-feat="${esc(p.path)}">
+            <img src="${esc(Site.img(p.thumb))}" alt="${esc(p.item)}" loading="lazy">
+            <span class="feat-cap"><b>${esc(p.cat === p.item ? p.cat : p.item)}</b><i>${esc(p.cat)}</i></span>
+          </a>`).join("") : [0, 1, 2, 3, 4].map(() => `<div class="feat ph">${shopPh}</div>`).join("")}</div>
+        <p style="margin-top:28px"><a class="btn ghost" href="#/work">See all projects <span class="arr">→</span></a></p>
       </div>`;
     },
     carving: () => `<div class="wrap reveal"><div class="promo">
@@ -167,7 +185,7 @@
         <span class="kicker">Let's build it</span>
         ${t("quote.title", "h2")}
         ${t("quote.text", "p")}
-        <div class="hero-actions"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/carving">Design a carving</a></div>
+        <div class="hero-actions"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/shop">Visit the shop</a></div>
       </div></div>`,
   };
 
@@ -316,27 +334,62 @@
   let workFilter = "All";
   function workPhotos() {
     const out = [];
-    for (const c of Site.gallery.categories) for (const i of c.items) for (const p of i.photos) out.push({ ...p, cat: c.name, item: i.name, catKey: c.name, itemName: i.name });
+    for (const c of Site.gallery.categories) for (const i of c.items) for (const p of i.photos) out.push({ ...p, cat: c.name, item: i.name, catKey: c.name, itemName: i.name, desc: [c.description, i.description].filter(Boolean).join(" ") });
     return out;
+  }
+  // the home page shows hand-picked favorites: list their file names under "featured" in content.json.
+  // With nothing picked, it shows the first photo of each project.
+  function featuredPhotos() {
+    const all = workPhotos(), picks = (Site.content.featured || []).map((n) => all.find((p) => p.file === n || p.path === n)).filter(Boolean);
+    if (picks.length) return picks.slice(0, 9);
+    const seen = new Set(), out = [];
+    for (const p of all) { const k = p.cat + "/" + p.item; if (!seen.has(k)) { seen.add(k); out.push(p); } }
+    return out.slice(0, 5);
+  }
+  let workQuery = "";
+  function workList() {
+    const q = workQuery.trim().toLowerCase();
+    return workPhotos().filter((p) => (workFilter === "All" || p.cat === workFilter) && (!q || [p.cat, p.item, p.desc, p.file].join(" ").toLowerCase().includes(q)));
+  }
+  function workResults() {
+    const anyPhotos = Site.gallery.categories.some(photoCount), list = workList();
+    if (!anyPhotos) {
+      const q = workQuery.trim().toLowerCase(), cats = Site.gallery.categories.filter((c) => (workFilter === "All" || c.name === workFilter) && (!q || [c.name, ...c.items.map((i) => i.name)].join(" ").toLowerCase().includes(q)));
+      return `${cats.length ? `<div class="cards">${cats.map(categoryCard).join("")}</div>` : ""}<div class="empty-state" style="margin-top:18px">${cats.length ? "Photos of finished projects are coming soon." : "No categories match that search."}</div>`;
+    }
+    if (!list.length) return `<div class="empty-state">No projects match “${esc(workQuery.trim())}”. Try another word, or pick a different category.</div>`;
+    let n = 0; const groups = [];
+    for (const p of list) { let g = groups[groups.length - 1]; if (!g || g.cat !== p.cat) groups.push((g = { cat: p.cat, photos: [] })); g.photos.push([p, n++]); }
+    return groups.map((g) => `
+      <section class="work-group">
+        <h2><a href="#/work/${enc(g.cat)}">${esc(g.cat)}</a> <span class="cnt">${g.photos.length}</span></h2>
+        <div class="photos work-grid">${g.photos.map(([p, i]) => `
+          <figure class="photo" data-wn="${i}">
+            <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(p.item)}" loading="lazy">
+            <figcaption><span>${esc(p.cat === p.item ? p.cat : p.item)}</span>${p.cat === p.item ? "" : `<a href="#/work/${enc(p.cat)}/${enc(p.item)}">More →</a>`}</figcaption>
+          </figure>`).join("")}</div>
+      </section>`).join("");
   }
   function workPage() {
     const anyPhotos = Site.gallery.categories.some(photoCount);
     const cats = Site.gallery.categories.filter((c) => photoCount(c) || !anyPhotos);
     if (workFilter !== "All" && !cats.some((c) => c.name === workFilter)) workFilter = "All";
-    const list = workPhotos().filter((p) => workFilter === "All" || p.cat === workFilter);
     return `<div class="page wrap fade-in">
-      <span class="kicker">Portfolio</span>
+      <span class="kicker">All projects</span>
       <h1 data-edit="work.title">${esc(Site.content.work.title)}</h1>
       ${t("work.text", "p", "desc")}
-      <div class="chips work-filter" role="tablist">${["All", ...cats.map((c) => c.name)].map((n) => `<button type="button" class="chip${n === workFilter ? " on" : ""}" data-wf="${esc(n)}">${esc(n)} <span class="cnt">${n === "All" ? workPhotos().length : photoCount(Site.findCategory(n))}</span></button>`).join("")}</div>
-      ${list.length ? `<div class="photos work-grid">${list.map((p, n) => `
-        <figure class="photo" data-wn="${n}">
-          <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(p.item)}" loading="lazy">
-          <figcaption><span>${esc(p.cat === p.item ? p.cat : p.item)}</span><a href="#/work/${enc(p.cat)}${p.cat === p.item ? "" : "/" + enc(p.item)}">${esc(p.cat)} →</a></figcaption>
-        </figure>`).join("")}</div>` : `<div class="cards">${cats.filter((c) => workFilter === "All" || c.name === workFilter).map(categoryCard).join("")}</div><div class="empty-state" style="margin-top:18px">${Site.edit ? "Add photos from the home page: open a category in the Our Work section." : "Photos of finished work are coming soon."}</div>`}
-      <div class="page-cta"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/carving">Design a carving</a></div>
+      <div class="work-bar">
+        <label class="work-search">${icon("M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4")}<input type="search" id="work-search" placeholder="Search projects: table, walnut, kitchen…" value="${esc(workQuery)}" autocomplete="off" aria-label="Search projects"></label>
+        <div class="chips" role="tablist">${["All", ...cats.map((c) => c.name)].map((n) => `<button type="button" class="chip${n === workFilter ? " on" : ""}" data-wf="${esc(n)}">${esc(n)}${anyPhotos ? ` <span class="cnt">${n === "All" ? workPhotos().length : photoCount(Site.findCategory(n))}</span>` : ""}</button>`).join("")}</div>
+      </div>
+      <div id="work-results">${workResults()}</div>
+      <div class="page-cta"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/shop">Visit the shop</a></div>
     </div>`;
   }
+  document.addEventListener("input", (e) => {
+    if (e.target.id !== "work-search") return;
+    workQuery = e.target.value; const box = document.getElementById("work-results"); if (box) box.innerHTML = workResults();
+  });
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-wf]");
     if (!b || Site.route.view !== "work") return;
@@ -409,11 +462,111 @@
     table(); bf();
   }
 
+  /* ---------- shop: ready-made pieces with set sizes (edited in edit mode, stored in content.json) ---------- */
+  const money = (v) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.]/g, "")); return isFinite(n) && n > 0 ? n : 0; };
+  const fmtMoney = (n) => "$" + (Math.round(n * 100) % 100 ? n.toFixed(2) : Math.round(n));
+  Site.findProduct = (id) => Site.content.shop.products.find((p) => p.id === id);
+  function productFrom(p) {   // lowest total across the option groups, or 0 when no prices are set
+    const groups = (p.options || []).map((o) => o.choices.map((c) => money(c.price)));
+    if (!groups.some((g) => g.some(Boolean))) return 0;
+    return groups.reduce((sum, g) => sum + Math.min(...g), 0);
+  }
+  const shopPh = `<div class="shop-ph">${icon("M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01")}<span>Photo coming soon</span></div>`;
+  function shopPage() {
+    const sh = Site.content.shop, list = sh.products;
+    return `<div class="page wrap fade-in">
+      <span class="kicker">Shop</span>
+      <h1 data-edit="shop.title">${esc(sh.title)}</h1>
+      <p class="desc" data-edit="shop.intro">${esc(sh.intro)}</p>
+      ${list.length ? `<div class="shop-grid" id="shop-grid">${list.map((p) => { const from = productFrom(p); return `
+        <a class="shop-card" href="#/shop/${enc(p.id)}" data-id="${esc(p.id)}">
+          <div class="shop-img">${p.image ? `<img src="${esc(Site.img(p.image))}" alt="" loading="lazy">` : shopPh}</div>
+          <div class="shop-body"><h3>${esc(p.name)}</h3><p>${esc(p.text)}</p>
+            <span class="shop-price">${from ? "From " + fmtMoney(from) : (p.options || []).map((o) => `${o.choices.length} ${o.name.toLowerCase()}${o.choices.length > 1 && !/s$/i.test(o.name) ? "s" : ""}`).slice(0, 2).join(" · ")}</span></div>
+        </a>`; }).join("")}</div>` : `<div class="empty-state">${Site.edit ? "No products yet. Use “Add a product” below." : "New pieces are coming soon."}</div>`}
+      <div class="page-cta"><p class="muted" style="margin:0 0 14px">Want something made just for you?</p><a class="btn ghost" href="#/order">Start a custom order <span class="arr">→</span></a></div>
+    </div>`;
+  }
+  function productPage(r) {
+    const i = Site.content.shop.products.findIndex((p) => p.id === r.id), p = Site.content.shop.products[i];
+    if (!p) return `<div class="page wrap"><div class="empty-state">That piece isn't in the shop anymore. <a href="#/shop">See the shop</a>.</div></div>`;
+    return `<div class="page wrap fade-in">
+      <nav class="crumbs"><a href="#/shop">Shop</a><span>/</span><span>${esc(p.name)}</span></nav>
+      <div class="product">
+        <div class="product-img" id="product-img">${p.image ? `<img src="${esc(Site.img(p.image))}" alt="">` : shopPh}</div>
+        <div class="product-info">
+          <div><h1 data-edit="shop.products.${i}.name">${esc(p.name)}</h1><p class="desc" style="margin-top:12px" data-edit="shop.products.${i}.text">${esc(p.text)}</p></div>
+          <div id="product-options" style="display:grid;gap:18px"></div>
+          <div class="opt-group"><b>How many?</b><div class="stepper" style="width:max-content"><button type="button" id="pq-minus" aria-label="One fewer">−</button><input id="pq" type="number" inputmode="numeric" min="1" max="50" value="1" aria-label="Quantity"><button type="button" id="pq-plus" aria-label="One more">+</button></div></div>
+          <div class="product-total"><span id="product-pick"></span><b id="product-price"></b></div>
+          <form id="product-form" novalidate style="display:grid;gap:12px">
+            <label class="fld">Engraving or special requests (optional)<textarea name="notes" placeholder="Names, a date, a logo, gift wrap, deadline…"></textarea></label>
+            <div class="row2"><label class="fld">Name *<input name="name" autocomplete="name" required></label><label class="fld">Phone<input name="phone" type="tel" autocomplete="tel"></label></div>
+            <label class="fld">Email *<input name="email" type="email" autocomplete="email" required></label>
+            <button class="btn" type="submit">Request this piece <span class="arr">→</span></button>
+            <p class="form-note muted" id="product-note" style="font-size:13px">No payment is taken here. We'll email you to confirm the details, price and timing.</p>
+          </form>
+        </div>
+      </div>
+    </div>`;
+  }
+  function wireProduct(r) {
+    const p = Site.findProduct(r.id), box = document.getElementById("product-options"); if (!p || !box) return;
+    const pick = (p.options || []).map(() => 0), q = document.getElementById("pq");
+    const qty = () => Math.min(50, Math.max(1, parseInt(q.value) || 1));
+    const draw = () => {
+      box.innerHTML = (p.options || []).map((o, gi) => `<div class="opt-group"><b>${esc(o.name)}</b><div class="chips">${o.choices.map((c, ci) => `<button type="button" class="chip${pick[gi] === ci ? " on" : ""}" data-g="${gi}" data-c="${ci}">${esc(c.label)}${money(c.price) ? ` · ${fmtMoney(money(c.price))}` : ""}</button>`).join("")}</div></div>`).join("");
+      box.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => { pick[+b.dataset.g] = +b.dataset.c; draw(); }));
+      const chosen = (p.options || []).map((o, gi) => o.choices[pick[gi]]).filter(Boolean), each = chosen.reduce((n, c) => n + money(c.price), 0);
+      document.getElementById("product-pick").textContent = [chosen.map((c) => c.label).join(" · "), qty() > 1 ? "× " + qty() : ""].filter(Boolean).join("  ");
+      document.getElementById("product-price").textContent = each ? fmtMoney(each * qty()) : "Price on request";
+    };
+    Site.redrawProduct = draw;
+    document.getElementById("pq-minus").addEventListener("click", () => { q.value = Math.max(1, qty() - 1); draw(); });
+    document.getElementById("pq-plus").addEventListener("click", () => { q.value = Math.min(50, qty() + 1); draw(); });
+    q.addEventListener("input", draw);
+    draw();
+    const form = document.getElementById("product-form"), note = document.getElementById("product-note");
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(form)), say = (m) => { note.textContent = m; note.classList.add("err"); };
+      if (!f.name.trim()) { form.name.focus(); return say("Please add your name."); }
+      if (!/^\S+@\S+\.\S+$/.test(f.email.trim())) { form.email.focus(); return say("Please add an email address so we can reply."); }
+      const chosen = (p.options || []).map((o, gi) => [o.name, o.choices[pick[gi]]]).filter(([, c]) => c), each = chosen.reduce((n, [, c]) => n + money(c.price), 0);
+      const btn = form.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Sending…"; Site.loading(true);
+      try {
+        Site.sendOrder({ subject: `Shop order: ${p.name} (${chosen.map(([, c]) => c.label).join(", ")}) from ${f.name.trim()}`, thanks: "shop",
+          fields: { "Project type": "Shop order", Product: p.name, ...Object.fromEntries(chosen.map(([n, c]) => [n, c.label + (money(c.price) ? ` (${fmtMoney(money(c.price))})` : "")])), Quantity: String(qty()), "Listed price": each ? fmtMoney(each * qty()) : "Not listed", Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), "Engraving / requests": f.notes.trim() } });
+      } catch (err) { btn.disabled = false; btn.innerHTML = 'Request this piece <span class="arr">→</span>'; say(err.message); }
+      Site.loading(false);
+    });
+  }
+
+  /* ---------- plans: a placeholder until plans are ready (add them under "plans" in content.json) ---------- */
+  function plansPage() {
+    const pl = Site.content.plans;
+    const card = (p, paid) => `<${p.link ? `a href="${esc(p.link)}"` : "div"} class="shop-card">
+        <div class="shop-img">${p.image ? `<img src="${esc(Site.img(p.image))}" alt="" loading="lazy">` : shopPh}</div>
+        <div class="shop-body"><h3>${esc(p.name)}</h3><p>${esc(p.text || "")}</p><span class="shop-price">${paid ? (money(p.price) ? fmtMoney(money(p.price)) : "Price coming soon") : "Free"}</span></div>
+      </${p.link ? "a" : "div"}>`;
+    const soon = (paid) => [0, 1, 2].map(() => `<div class="shop-card soon"><div class="shop-img"><div class="shop-ph">${icon("M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7")}<span>Coming soon</span></div></div><div class="shop-body"><h3>${paid ? "Detailed plan" : "Free plan"}</h3><p>${paid ? "Full drawings, cut list and step-by-step instructions." : "A simple project to download and build."}</p><span class="shop-price">${paid ? "Coming soon" : "Free · coming soon"}</span></div></div>`).join("");
+    return `<div class="page wrap fade-in">
+      <span class="kicker">Plans</span>
+      <h1>${esc(pl.title)}</h1>
+      <p class="desc">${esc(pl.intro)}</p>
+      <h2 class="order-q">Free plans</h2>
+      <div class="shop-grid">${pl.free.length ? pl.free.map((p) => card(p, false)).join("") : soon(false)}</div>
+      <h2 class="order-q" style="margin-top:44px">Plans to buy</h2>
+      <div class="shop-grid">${pl.paid.length ? pl.paid.map((p) => card(p, true)).join("") : soon(true)}</div>
+      <div class="page-cta"><p class="muted" style="margin:0 0 14px">Looking for a plan for something specific?</p><a class="btn ghost" href="#/order/other">Tell us what you'd like <span class="arr">→</span></a></div>
+    </div>`;
+  }
+
   function thanksPage(r) {
     return `<div class="wrap thanks fade-in">
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
-      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
+      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
       <div class="hero-actions" style="justify-content:center"><a class="btn" href="#/work">See our work</a><a class="btn ghost" href="#/">Back to home</a></div>
     </div>`;
   }
@@ -573,6 +726,14 @@
     });
   }
 
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#theme-toggle")) return;
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("aw-theme", next); } catch (err) { /* private mode: the choice just won't be remembered */ }
+    window.dispatchEvent(new Event("themechange"));
+  });
+  Site.stageColor = () => getComputedStyle(document.documentElement).getPropertyValue("--stage-2").trim() || "#e4dfd7";
   let navCount = 0;   // pages visited since the site opened, so Back never leaves the site
   window.addEventListener("hashchange", () => { navCount = Math.max(0, navCount + 1); });
   document.addEventListener("click", (e) => { if (e.target.closest("#nav-back")) { if (navCount > 0) { navCount -= 2; history.back(); } else location.hash = "#/"; } });
@@ -623,6 +784,9 @@
     else if (r.view === "design") html = designPage(r);
     else if (r.view === "thanks") html = thanksPage(r);
     else if (r.view === "tools") html = toolsPage();
+    else if (r.view === "shop") html = shopPage();
+    else if (r.view === "plans") html = plansPage();
+    else if (r.view === "product") html = productPage(r);
     else {
       const cat = Site.findCategory(r.cat);
       const item = r.view === "item" && Site.findItem(cat, r.item);
@@ -638,6 +802,7 @@
     if (r.view === "carving") mountCarving();
     if (r.view === "design") mountDesigner(r.kind);
     if (r.view === "tools") wireTools();
+    if (r.view === "product") wireProduct(r);
     document.querySelectorAll(".nav a").forEach((a) => {
       const h = a.getAttribute("href").replace(/^#\/?/, "");
       a.classList.toggle("on", !!h && ((h === "work" && (r.view === "category" || r.view === "item")) || h === r.view || h === r.anchor));
@@ -710,7 +875,7 @@
       const item = Site.findItem(Site.findCategory(Site.route.cat), Site.route.item);
       lbList = item.photos; showLb(+fig.dataset.n);
     } else if (Site.route.view === "work") {
-      lbList = workPhotos().filter((p) => workFilter === "All" || p.cat === workFilter); showLb(+fig.dataset.wn);
+      lbList = workList(); showLb(+fig.dataset.wn);
     } else return;
     lb.hidden = false; document.body.style.overflow = "hidden";
   });
@@ -765,15 +930,6 @@
     Site.content.hidden ||= [];
     ["order", "covers", "descriptions"].forEach((k) => (Site.content[k] ||= {}));
     applyDefaults(Site.content);
-    if (Site.edit) {
-      await new Promise((ok, fail) => {
-        const s = document.createElement("script");
-        s.src = "editor.js"; s.onload = ok; s.onerror = fail;
-        document.body.appendChild(s);
-      });
-      await Site.startEditor();
-      applyDefaults(Site.content);   // the editor reloads content.json from GitHub
-    }
     window.addEventListener("hashchange", Site.render);
     Site.render();
     Site.loading(false);

@@ -28,6 +28,14 @@
     maple:    { label: "Maple", color: "#e2c9a2" },
     mahogany: { label: "Mahogany", color: "#8a4a30" },
     pine:     { label: "Pine", color: "#dbb47d" },
+    redoak:   { label: "Red oak", color: "#c08e68" },
+    ash:      { label: "Ash", color: "#d9c6a5" },
+    cedar:    { label: "Cedar", color: "#b5653f" },
+    teak:     { label: "Teak", color: "#9a6a3c" },
+    espresso: { label: "Espresso stain", color: "#3d2a20" },
+    ebony:    { label: "Black stain", color: "#262321" },
+    gray:     { label: "Weathered gray", color: "#8f8a82" },
+    white:    { label: "Whitewash", color: "#e9e2d6" },
   };
   /* relief adjustments, like the sliders in Aspire or a relief maker. "show" decides when a control makes sense. */
   const ADJ = [
@@ -602,12 +610,12 @@
     r.setPixelRatio(Math.min(2, devicePixelRatio));
     r.outputEncoding = THREE.sRGBEncoding;
     const sc = new THREE.Scene();
-    const cam = new THREE.PerspectiveCamera(32, 1, 0.05, 500); cam.up.set(0, 0, 1);
+    const cam = new THREE.PerspectiveCamera(32, 1, 0.05, 500); cam.up.set(0, 1, 0);
     const hemi = new THREE.HemisphereLight(0xfff3e4, 0x2a1e16, 0.32); sc.add(hemi);
     const sun = new THREE.DirectionalLight(0xffffff, 1.35); sc.add(sun);
     const rim = new THREE.DirectionalLight(0xffb98a, 0.25); sc.add(rim);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0 });
-    Object.assign(R3, { r, sc, cam, sun, rim, mat, hemi, th: -Math.PI / 2.2, ph: 0.62, dist: 20, tgt: new THREE.Vector3() });
+    Object.assign(R3, { r, sc, cam, sun, rim, mat, hemi, yaw: 0, pitch: 0.3, dist: 20, tgt: new THREE.Vector3() });
     setWood();
   }
   function setWood() {
@@ -640,17 +648,26 @@
     view.addEventListener("pointermove", (e) => {
       if (!pts.has(e.pointerId)) return;
       const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
-      if (pts.size === 1) { R3.th -= (e.clientX - px) * 0.008; R3.ph = Math.min(1.45, Math.max(0.02, R3.ph - (e.clientY - py) * 0.008)); draw(); }
+      if (pts.size === 1) { cancelAnimationFrame(R3.anim); markView(""); R3.yaw = Math.min(1.45, Math.max(-1.45, R3.yaw - (e.clientX - px) * 0.008)); R3.pitch = Math.min(1.45, Math.max(-1.45, R3.pitch + (e.clientY - py) * 0.008)); draw(); }
       else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { R3.dist *= pinch / d; draw(); } pinch = d; }
     });
     const up = (e) => { pts.delete(e.pointerId); pinch = 0; };
     view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
     view.addEventListener("wheel", (e) => { if (!S.Z) return; e.preventDefault(); R3.dist = Math.min(R3.maxD || 200, Math.max(R3.minD || 1, R3.dist * Math.exp(e.deltaY * 0.001))); draw(); }, { passive: false });
   }
+  const VIEWS = { front: [0, 0, "Front"], tilt: [0, 0.34, "Tilted"], left: [-0.75, 0.18, "Left"], right: [0.75, 0.18, "Right"] };
+  const markView = (k) => el && el.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === k));
+  function goView(k) {   // glide to a preset view
+    const [y1, p1] = VIEWS[k], y0 = R3.yaw, p0 = R3.pitch, d0 = R3.dist, d1 = R3.fit || R3.dist, t0 = performance.now();
+    cancelAnimationFrame(R3.anim); markView(k);
+    const step = (now) => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); R3.yaw = y0 + (y1 - y0) * e; R3.pitch = p0 + (p1 - p0) * e; R3.dist = d0 + (d1 - d0) * e; draw(); if (t < 1) R3.anim = requestAnimationFrame(step); };
+    R3.anim = requestAnimationFrame(step);
+  }
   function draw() {
     if (!R3.r) return;
-    const { cam, tgt, th, ph, dist, sun, rim } = R3, L = Math.max(S.W, S.H) * 2;
-    cam.position.set(tgt.x + dist * Math.sin(ph) * Math.cos(th), tgt.y + dist * Math.sin(ph) * Math.sin(th), tgt.z + dist * Math.cos(ph));
+    // the piece is looked at like a picture: it always stays upright, dragging only turns it left/right or tips it back
+    const { cam, tgt, yaw, pitch, dist, sun, rim } = R3, L = Math.max(S.W, S.H) * 2;
+    cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), tgt.y - dist * Math.sin(pitch), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch));
     cam.lookAt(tgt);
     sun.position.set(tgt.x - L * 0.75, tgt.y + L * 0.95, tgt.z + L * 0.42);   // low, raking light shows the relief like a shop light
     rim.position.set(tgt.x + L, tgt.y - L, tgt.z + L * 0.3);
@@ -681,7 +698,7 @@
     R3.tgt.set(W / 2, H / 2, -c.stock / 2);
     const fit = Math.max(W / Math.min(1, R3.cam.aspect || 1), H) * 2.25;
     R3.minD = fit * 0.25; R3.maxD = fit * 3;
-    if (!keepView) { R3.dist = fit * 1.02; R3.th = -Math.PI / 2 - 0.06; R3.ph = 0.34; }
+    if (!keepView) { cancelAnimationFrame(R3.anim); R3.fit = fit * 1.02; R3.dist = R3.fit; R3.yaw = VIEWS.tilt[0]; R3.pitch = VIEWS.tilt[1]; markView("tilt"); }
     draw();
   }
 
@@ -721,7 +738,7 @@
       const r = R3.r, cv = r.domElement, w = cv.width, h = cv.height;
       draw();
       const out = document.createElement("canvas"); out.width = w; out.height = h;
-      const x = out.getContext("2d"); x.fillStyle = "#16181b"; x.fillRect(0, 0, w, h); x.drawImage(cv, 0, 0);
+      const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, w, h); x.drawImage(cv, 0, 0);
       out.toBlob(res, "image/jpeg", 0.9);
     });
   }
@@ -901,10 +918,10 @@
       <div class="carve-stage">
         <div class="viewer" id="cv-view">
           <div class="viewer-empty" id="cv-empty"${S.Z ? " hidden" : ""}><div><b>Your carving appears here in 3D</b>Upload a photo to start. Then drag to turn it around.</div></div>
-          <div class="view-tabs"><button type="button" data-look="clay"${S.look === "clay" ? ' class="on"' : ""}>Clay</button><button type="button" data-look="wood"${S.look === "wood" ? ' class="on"' : ""}>Wood</button></div>
+          <div class="view-tabs"><button type="button" data-look="clay"${S.look === "clay" ? ' class="on"' : ""}>No texture</button><button type="button" data-look="wood"${S.look === "wood" ? ' class="on"' : ""}>Wood</button></div>
           <div class="viewer-note" id="cv-vnote" hidden></div>
           <div class="viewer-busy" id="cv-busy" hidden><div class="busy-box"><span id="cv-busy-t"></span><div class="pbar" id="cv-pbar"><i></i></div><div class="ppct" id="cv-ppct"></div></div></div>
-          <div class="viewer-tools"><span class="pill">Drag to rotate · scroll or pinch to zoom</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
+          <div class="viewer-tools"><span class="pill views" title="Drag to turn it · scroll or pinch to zoom">${Object.entries(VIEWS).map(([k, v]) => `<button type="button" data-view="${k}">${v[2]}</button>`).join("")}</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
         </div>
         <div class="minis" id="cv-minis" style="grid-template-columns:1fr 1fr" hidden>
           <figure><canvas id="cv-m-photo"></canvas>Your photo (background removed shows as dark squares)</figure>
@@ -1002,7 +1019,8 @@
     $("cv-w").addEventListener("change", () => sizeChange("w"));
     $("cv-h").addEventListener("change", () => sizeChange("h"));
     $("cv-lock").addEventListener("change", (e) => { S.lock = e.target.checked; if (S.lock) sizeChange("w"); });
-    $("cv-reset").addEventListener("click", () => buildPreview(false));
+    $("cv-reset").addEventListener("click", () => goView("tilt"));
+    el.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => goView(b.dataset.view)));
     el.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => { S.look = b.dataset.look; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x === b)); setWood(); }));
     for (const [id, key] of [["cv-name", "name"], ["cv-email", "email"], ["cv-phone", "phone"], ["cv-qty", "qty"], ["cv-notes", "notes"]]) $(id).addEventListener("input", (e) => { S.form[key] = e.target.value; });
     $("cv-send").addEventListener("click", send);
