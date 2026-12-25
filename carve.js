@@ -246,13 +246,32 @@
 
   // Fine detail: after the whole-photo pass, the AI looks again at zoomed-in tiles. Up close it sees faces,
   // hands and small objects it misses from far away. The tiles' fine detail is laid over the whole-photo depth.
+  // Finds faces in the photo with a small detector that loads on demand. If it can't load, the carving just skips the face close-ups.
+  let faceLib = null;
+  async function findFaces(crop) {
+    const key = S.imgId + "|" + crop.map(Math.round).join(",");
+    if (S.faceCache && S.faceCache.key === key) return S.faceCache.boxes;
+    faceLib ||= (async () => {
+      const base = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15";
+      const api = await import(/* webpackIgnore: true */ base + "/dist/face-api.esm.js");
+      await api.nets.tinyFaceDetector.loadFromUri(base + "/model");
+      return api;
+    })().catch((err) => { faceLib = null; throw err; });
+    const api = await Promise.race([faceLib, new Promise((_, no) => setTimeout(() => no(new Error("face finder took too long")), 20000))]);
+    const [sx, sy, sw, sh] = crop, sc = Math.min(1, 1024 / Math.max(sw, sh)), cv = document.createElement("canvas");
+    cv.width = Math.round(sw * sc); cv.height = Math.round(sh * sc); cv.getContext("2d").drawImage(S.img, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    const hits = await api.detectAllFaces(cv, new api.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.35 }));
+    const boxes = hits.map((h) => h.box).filter((b) => b.width > cv.width * 0.035).sort((a, b) => b.width * b.height - a.width * a.height).slice(0, 4)
+      .map((b) => ({ x: sx + b.x / sc, y: sy + b.y / sc, w: b.width / sc, h: b.height / sc }));
+    S.faceCache = { key, boxes };
+    return boxes;
+  }
   async function fineDepth(kind, crop, n, step) {
     const key = kind + "|" + S.imgId + "|" + crop.map(Math.round).join(",") + "|" + n;
     if (S.fineCache && S.fineCache.key === key) return S.fineCache;
     const run = kind === "hd" ? hdDepth : aiDepth;
     const b0 = await run(crop), base = { D: Float32Array.from(b0.D), w: b0.w, h: b0.h };
-    if (n < 2) return (S.fineCache = { key, ...base, tiles: 0 });
-    const f = n === 2 ? 0.6 : 0.45, RW = Math.round(base.w / f), RH = Math.round(base.h / f), N = RW * RH;
+    const f = n === 2 ? 0.6 : n < 2 ? 0.6 : 0.45, RW = Math.round(base.w / f), RH = Math.round(base.h / f), N = RW * RH;
     const up = resample(base.D, base.w, base.h, RW, RH, false), sg = 0.02 * Math.max(RW, RH);
     const acc = new Float32Array(N), ws = new Float32Array(N), [sx, sy, sw, sh] = crop;
     let done = 0, good = 0;
@@ -272,11 +291,38 @@
       } catch (err) { console.warn("detail tile skipped:", err); }
       done++; step && step(done, n * n);
     };
-    const jobs = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) jobs.push([i, j]);
+    const jobs = []; if (n >= 2) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) jobs.push([i, j]);
     if (kind === "hd") await Promise.all(jobs.map(([i, j]) => one(i, j))); else for (const [i, j] of jobs) await one(i, j);
     const lowB = gauss(up, RW, RH, sg), D = new Float32Array(N);
     for (let k = 0; k < N; k++) { const t = Math.min(1, ws[k]); D[k] = lowB[k] + (ws[k] > 0 ? acc[k] / ws[k] : 0) * t + (up[k] - lowB[k]) * (1 - t); }
-    return (S.fineCache = { key, D, w: RW, h: RH, tiles: good });
+    // Faces get their own close-up: from up close the AI sees eyelids, the eyeball, nostrils and lips as real shapes.
+    const faces = [], FH = new Float32Array(N);   // FH: what the face close-ups add, kept apart so later smoothing can't blur the eyelids away
+    try {
+      const found = await findFaces(crop);
+      let fd = 0;
+      const face = async (b) => {
+        try {
+          const side = Math.min(sw, sh, Math.max(b.w, b.h) * 1.9), cx = b.x + b.w / 2, cy = b.y + b.h * 0.45;
+          const bx = Math.min(sx + sw - side, Math.max(sx, cx - side / 2)), by = Math.min(sy + sh - side, Math.max(sy, cy - side / 2));
+          const t = await run([bx, by, side, side].map(Math.round));
+          const gw = Math.max(8, Math.round(side / sw * RW)), gh = Math.max(8, Math.round(side / sh * RH)), gx0 = Math.min(RW - gw, Math.max(0, Math.round((bx - sx) / sw * RW))), gy0 = Math.min(RH - gh, Math.max(0, Math.round((by - sy) / sh * RH)));
+          const d = resample(t.D, t.w, t.h, gw, gh, false), sgF = Math.max(2, 0.16 * Math.max(gw, gh));
+          let sd = 0, sb = 0, m = 0; for (let y = 0; y < gh; y += 2) for (let x = 0; x < gw; x += 2) { sd += d[y * gw + x]; sb += D[(gy0 + y) * RW + gx0 + x]; m++; }
+          sd /= m; sb /= m; let cv = 0, vr = 0; for (let y = 0; y < gh; y += 2) for (let x = 0; x < gw; x += 2) { const a = d[y * gw + x] - sd; cv += a * (D[(gy0 + y) * RW + gx0 + x] - sb); vr += a * a; }
+          const a = cv / (vr || 1); if (!(a > 0.02)) throw new Error("face close-up did not match");
+          const cur = new Float32Array(gw * gh); for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) cur[y * gw + x] = D[(gy0 + y) * RW + gx0 + x];
+          const loD = gauss(d, gw, gh, sgF), loC = gauss(cur, gw, gh, sgF), fe = 0.22;
+          for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+            const w = smooth(0, 1, Math.min(x / (gw * fe), (gw - 1 - x) / (gw * fe), y / (gh * fe), (gh - 1 - y) / (gh * fe), 1)), k = (gy0 + y) * RW + gx0 + x, q = y * gw + x;
+            FH[k] += (loC[q] + (d[q] - loD[q]) * a - D[k]) * w;
+          }
+          faces.push({ x: (b.x - sx) / sw, y: (b.y - sy) / sh, w: b.w / sw, h: b.h / sh });
+        } catch (err) { console.warn("face close-up skipped:", err); }
+        fd++; step && step(fd, found.length, true);
+      };
+      if (kind === "hd") await Promise.all(found.map(face)); else for (const b of found) await face(b);
+    } catch (err) { console.warn("face detection unavailable:", err); }
+    return (S.fineCache = { key, D, w: RW, h: RH, tiles: good, faces, FH: faces.length ? FH : null });
   }
 
   /* ---------- filters ---------- */
@@ -483,17 +529,18 @@
     for (let p = 0; p < c.denoise; p++) g = bilateral(g, nx, ny, 0.08);
 
     // 1. AI depth (near = 1)
-    let ai = null, depth = null, usedAI = false;
+    let ai = null, depth = null, usedAI = false, faceFine = null;
     S.depthBy = "photo";
     if (c.src === "hd") {
       try {
         busy("HD AI is reading the depth of your photo… (usually 10–40 seconds)", 10, 68, 25); await frame();
         const passes = c.fine ?? 2;
-        const hd = await fineDepth("hd", crop, passes, (d, t) => busy(`HD AI is looking closer for faces and fine detail… (${d} of ${t})`, 30 + 38 * d / t));
-        S.tiles = hd.tiles;
+        const hd = await fineDepth("hd", crop, passes, (d, t, face) => busy(face ? `HD AI is taking a close-up of each face… (${d} of ${t})` : `HD AI is looking closer for fine detail… (${d} of ${t})`, face ? 69 + 3 * d / t : 30 + 38 * d / t));
+        S.tiles = hd.tiles; S.faces = hd.faces || [];
         if (job !== S.job) return false;
         depth = resample(hd.D, hd.w, hd.h, nx, ny);
         depth = bilateral(depth, nx, ny, hd.tiles ? 0.012 : 0.04);
+        if (hd.FH) { faceFine = resample(hd.FH, hd.w, hd.h, nx, ny); for (let k = 0; k < n; k++) depth[k] += faceFine[k] * 1.25; }
         usedAI = true; S.depthBy = "hd";
       } catch (err) {
         console.warn("HD depth unavailable:", err);
@@ -508,11 +555,12 @@
     if (c.src === "ai" && S.session) {
       busy("The AI is reading the depth of your photo…", 55, 72, SMALL_DEVICE ? 14 : 6);
       await sleep(30);
-      ai = await fineDepth("ai", crop, c.fine ?? 2, (d, t) => busy(`The AI is looking closer for faces and fine detail… (${d} of ${t})`, 58 + 14 * d / t));
-      S.tiles = ai.tiles;
+      ai = await fineDepth("ai", crop, c.fine ?? 2, (d, t, face) => busy(face ? `The AI is taking a close-up of each face… (${d} of ${t})` : `The AI is looking closer for fine detail… (${d} of ${t})`, face ? 72 + 1.5 * d / t : 58 + 14 * d / t));
+      S.tiles = ai.tiles; S.faces = ai.faces || [];
       if (job !== S.job) return false;
       depth = resample(ai.D, ai.w, ai.h, nx, ny);
       for (let p = 0; p < (ai.tiles ? 1 : 2); p++) depth = bilateral(depth, nx, ny, ai.tiles ? 0.015 : 0.05);
+      if (ai.FH) { faceFine = resample(ai.FH, ai.w, ai.h, nx, ny); for (let k = 0; k < n; k++) depth[k] += faceFine[k] * 1.25; }
       usedAI = true; S.depthBy = "ai";
     }
     busy("Shaping the relief…", 74); await frame();
@@ -567,14 +615,22 @@
         const sc = Math.max(nx, ny) / 640, hi = gauss(gRaw, nx, ny, 0.7 * sc), lo = gauss(gRaw, nx, ny, 3.2 * sc), band = new Float32Array(n), sq = new Float32Array(n);
         for (let k = 0; k < n; k++) { band[k] = hi[k] - lo[k]; sq[k] = band[k] * band[k]; }
         const v = gauss(sq, nx, ny, 9 * sc), tex = c.tex ?? 1;
+        const faceW = new Float32Array(n);   // 1 inside a face: there the close-up depth gives the shape, so dark irises, brows and lips must not carve as pits
+        for (const fc of S.faces || []) { const cx = (fc.x + fc.w / 2) * nx, cy = (1 - fc.y - fc.h / 2) * ny, rx = fc.w * nx * 0.62, ry = fc.h * ny * 0.66;
+          for (let j = Math.max(0, Math.floor(cy - ry)); j < Math.min(ny, cy + ry); j++) for (let i = Math.max(0, Math.floor(cx - rx)); i < Math.min(nx, cx + rx); i++) { const e = Math.hypot((i - cx) / rx, (j - cy) / ry); faceW[j * nx + i] = Math.max(faceW[j * nx + i], smooth(1, 0.75, e)); } }
+        const faceLo = faceFine ? gauss(faceFine, nx, ny, Math.max(1.5, 0.008 * Math.max(nx, ny))) : null, FACE_GAIN = 7;
         texAdd = new Float32Array(n);   // added after the smoothing step, which would otherwise wipe the strands out
         // keep texture where the photo has a clear direction (strands, ribs, grain) and drop it where it is just speckle
         const jx = new Float32Array(n), jy = new Float32Array(n), jxy = new Float32Array(n);
         for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) { const k = j * nx + i, gx = hi[k + 1] - hi[k - 1], gy = hi[k + nx] - hi[k - nx]; jx[k] = gx * gx; jy[k] = gy * gy; jxy[k] = gx * gy; }
+        const eg = new Float32Array(n);   // outlines between near and far things are already sharp: photo texture there only adds a beaded edge
+        for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) { const k = j * nx + i; eg[k] = Math.abs(depth[k + 1] - depth[k - 1]) + Math.abs(depth[k + nx] - depth[k - nx]); }
+        const edge = gauss(eg, nx, ny, 1.5 * sc);
         const Jx = gauss(jx, nx, ny, 4 * sc), Jy = gauss(jy, nx, ny, 4 * sc), Jxy = gauss(jxy, nx, ny, 4 * sc);
         for (let k = 0; k < n; k++) {
           const coh = Math.sqrt((Jx[k] - Jy[k]) * (Jx[k] - Jy[k]) + 4 * Jxy[k] * Jxy[k]) / (Math.max(0, Jx[k] + Jy[k]) + 1e-7), w = 0.12 + 0.88 * smooth(0.22, 0.6, coh);
-          const t = band[k] / (Math.sqrt(Math.max(0, v[k])) + 0.012), add = Math.max(-2, Math.min(2, t)) * 0.024 * Math.min(1, w) * tex * c.detail; texAdd[k] = add === add ? add : 0;   // a blur of zeros can dip a hair below zero: never let that become a hole h[k] += band[k] * 0.1 * c.detail;
+          const t = band[k] / (Math.sqrt(Math.max(0, v[k])) + 0.012), add = Math.max(-2, Math.min(2, t)) * 0.024 * Math.min(1, w) * tex * c.detail; texAdd[k] = add === add ? add * (1 - 0.85 * faceW[k]) * (1 - smooth(0.012, 0.04, edge[k])) : 0;
+          if (faceFine) texAdd[k] += 0.02 * Math.tanh((faceFine[k] - faceLo[k]) * FACE_GAIN / 0.02) * c.detail / 0.7;   // eyelids, lips, nostrils: crisp, after the smoothing step   // a blur of zeros can dip a hair below zero: never let that become a hole h[k] += band[k] * 0.1 * c.detail * (1 - 0.6 * faceW[k]);
         }
       } else {
         const lo = gauss(g, nx, ny, Math.max(1, c.dsize / dx)), amt = c.detail * 0.3;
