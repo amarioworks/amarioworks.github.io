@@ -1,0 +1,89 @@
+{
+  "site": {
+    "name": "AMARIOWORKS",
+    "tagline": "Woodworking & Custom Furniture",
+    "email": "aarslanovic33@gmail.com",
+    "phone": "(201) 661-4445",
+    "area": "Serving your town and surrounding areas",
+    "formEndpoint": "",
+    "instagram": "amarioworks",
+    "instagramFeed": ""
+  },
+  "hero": {
+    "eyebrow": "Handcrafted in our shop",
+    "title": "Built by hand.\nMade to last.",
+    "text": "Custom furniture, cabinetry and handmade pieces in solid hardwood — designed with you, built one at a time.",
+    "button": "Request a quote",
+    "image": "hero.jpg"
+  },
+  "instagram": {
+    "title": "Fresh from the shop",
+    "text": "New builds, works in progress and shop life. Follow along on Instagram."
+  },
+  "sections": [
+    "work",
+    "instagram",
+    "about",
+    "process",
+    "quote"
+  ],
+  "hidden": [],
+  "work": {
+    "title": "Our Work",
+    "text": "Browse by category. Every piece here was built in our shop."
+  },
+  "about": {
+    "title": "About the shop",
+    "text": "We're a small woodworking shop that builds everything from cutting boards to full kitchens. Every piece is cut, joined and finished in-house, using hardwoods we select by hand.\n\nWe care about the details you notice years later: tight joinery, smooth edges, and finishes that hold up to daily life.",
+    "image": "about.jpg"
+  },
+  "process": {
+    "title": "How it works",
+    "steps": [
+      {
+        "title": "Talk it through",
+        "text": "Tell us what you have in mind — size, wood, style, budget. Photos and sketches help."
+      },
+      {
+        "title": "Design & quote",
+        "text": "We send drawings and a firm price, and adjust until it's exactly right."
+      },
+      {
+        "title": "Built in our shop",
+        "text": "Your piece is milled, joined and finished by hand. We'll send progress photos."
+      },
+      {
+        "title": "Delivery",
+        "text": "We deliver and install locally, or arrange shipping for smaller pieces."
+      }
+    ]
+  },
+  "quote": {
+    "title": "Request a quote",
+    "text": "Tell us about your project and we'll get back to you within two business days."
+  },
+  "order": {
+    "": [
+      "Handmade",
+      "Custom Furniture",
+      "Cabinetry"
+    ],
+    "Handmade": [
+      "Cutting Boards",
+      "Serving Trays"
+    ],
+    "Custom Furniture": [
+      "Coffee Tables",
+      "Dining Tables"
+    ],
+    "Cabinetry": [
+      "Kitchens",
+      "Built-ins"
+    ]
+  },
+  "covers": {},
+  "descriptions": {
+    "Handmade/Cutting Boards": "End-grain and edge-grain boards in walnut, maple and cherry. Finished with food-safe oil and wax.",
+    "Custom Furniture/Dining Tables": "Solid hardwood tables built to seat your family for generations. Every top is hand-selected and flattened in the shop."
+  }
+}

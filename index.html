@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AMARIOWORKS · Woodworking & Custom Furniture</title>
+<meta name="description" content="AMARIOWORKS: custom furniture, cabinetry, CNC carvings and handmade pieces in solid hardwood. Turn any photo into a wood carving with our online designer.">
+<meta name="theme-color" content="#111214">
+<meta property="og:title" content="AMARIOWORKS">
+<meta property="og:description" content="Custom furniture, cabinetry and carvings, built by hand.">
+<meta property="og:image" content="hero.jpg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true"></span><span data-bind="site.name"></span></a>
+      <button class="menu-btn" aria-label="Menu" aria-expanded="false"><span></span><span></span></button>
+      <nav class="nav">
+        <a href="#/work">Work</a>
+        <a href="#/carving">Carving designer</a>
+        <a href="#/about">About</a>
+        <a href="#/process">Process</a>
+        <a class="nav-cta" href="#/order">Start an order</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div>
+        <div class="footer-name"><span class="brand-mark" aria-hidden="true"></span><span data-bind="site.name"></span></div>
+        <div class="muted" data-bind="site.tagline"></div>
+      </div>
+      <div class="footer-links">
+        <a href="#/work">Our work</a>
+        <a href="#/carving">Carving designer</a>
+        <a href="#/order">Start an order</a>
+      </div>
+      <div class="footer-contact">
+        <a data-bind-href="mailto" data-bind="site.email"></a>
+        <a data-bind-href="tel" data-bind="site.phone"></a>
+        <a id="footer-ig" href="https://www.instagram.com/amarioworks/" target="_blank" rel="noopener">Instagram · @amarioworks</a>
+        <span class="muted" data-bind="site.area"></span>
+      </div>
+    </div>
+    <div class="wrap footer-small muted"><span>© <span id="year"></span> <span data-bind="site.name"></span></span><a class="footer-edit" href="?edit" rel="nofollow">Edit</a></div>
+  </footer>
+
+  <div class="lightbox" hidden>
+    <button class="lb-close" aria-label="Close">×</button>
+    <button class="lb-prev" aria-label="Previous">‹</button>
+    <img alt="">
+    <button class="lb-next" aria-label="Next">›</button>
+    <div class="lb-count"></div>
+  </div>
+
+<script src="site.js"></script>
+</body>
+</html>
