@@ -48,6 +48,7 @@
     { k: "soften", label: "Smoothing", min: 0, max: 6, step: 1, fmt: (v) => v ? String(v) : "off", hint: "Rounds off noise so the bit leaves a cleaner surface." },
     { k: "cut",    label: (c) => c.src === "ai" ? "Background cut-off" : "Background sensitivity", min: 0.02, max: 0.8, step: 0.01, fmt: pct, show: (c) => c.bg === "floor", hint: "Move it until only your subject is left in the photo preview below the 3D view." },
     { k: "fine",   label: "AI detail", min: 1, max: 3, step: 1, fmt: (v) => ["", "Fast", "Fine", "Finest (slow)"][v], show: (c) => c.src !== "photo", hint: "The AI looks again at zoomed-in parts of the photo to find faces, hands and small things. Finest takes the longest." },
+    { k: "tex",    label: "Hair & texture", min: 0, max: 2.5, step: 0.1, fmt: pct, show: (c) => c.src !== "photo", hint: "Strands of hair, fur and fabric folds taken from the photo." },
     { k: "round",  label: "Rounded edges", min: 0.01, max: 0.1, step: 0.005, fmt: (v) => Math.round(v * 1000) / 10 + "%", show: (c) => c.src !== "photo", hint: "How softly people and objects round up off whatever is behind them." },
     { k: "pillow", label: "Subject roundness", min: 0, max: 1, step: 0.05, fmt: pct, show: (c) => c.bg === "floor", hint: "Rounds the subject up off the background, like a carved medallion." },
     { k: "lift",   label: "Subject height off the floor", min: 0, max: 0.6, step: 0.01, fmt: pct, show: (c) => c.bg === "floor" },
@@ -55,7 +56,7 @@
     { k: "fade",   label: "Border slope", min: 0.05, max: 1.5, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
   ];
   function pct(v) { return Math.round(v * 100) + "%"; }
-  const ADJ_DEFAULTS = { depth: 0.3, stock: 0.75, border: 0.5, fade: 0.35, dsize: 0.2, lift: 0, cut: 0.25, soft: 0.04, fsize: 1.5, denoise: 1, bg: "keep", invert: false, pillow: 0, cutAuto: true, round: 0.045, fine: 2 };
+  const ADJ_DEFAULTS = { depth: 0.3, stock: 0.75, border: 0.5, fade: 0.35, dsize: 0.2, lift: 0, cut: 0.25, soft: 0.04, fsize: 1.5, denoise: 1, bg: "keep", invert: false, pillow: 0, cutAuto: true, round: 0.045, fine: 2, tex: 1 };
   const styleAdj = (style) => {
     const st = STYLES[style], o = {};
     for (const k of ["src", "curve", "flat", "detail", "dsize", "soften", "bg", "cut", "lift", "invert", "fsize", "soft", "denoise", "pillow", "round", "depth"]) o[k] = st[k] ?? ADJ_DEFAULTS[k];
@@ -432,7 +433,7 @@
     let acc = 0; for (let b = 0; b < 1024; b++) { acc += hist[b]; hist[b] = acc / n; }
     for (let k = 0; k < n; k++) D[k] = (1 - eq) * D[k] + eq * hist[Math.min(1023, D[k] * 1023 | 0)];
     levels(D, 0.5);
-    const L = SMALL_DEVICE ? 32 : 48, r = Math.max(1.5, round * Math.max(nx, ny)), out = new Float32Array(n), dist = new Float32Array(n);
+    const L = SMALL_DEVICE ? 72 : 128, r = Math.max(1.5, round * Math.max(nx, ny)), out = new Float32Array(n), dist = new Float32Array(n);
     const A = 1, B = 1.4142, BIG = 1e9;
     for (let l = 0; l < L; l++) {
       const t = (l + 0.5) / L;
@@ -453,7 +454,9 @@
       }
     }
     for (let k = 0; k < n; k++) out[k] /= L;
-    return out;
+    // the stacked layers leave faint contour rings on gentle slopes: smooth those away, keep real edges
+    let o = out; for (let p = 0; p < 3; p++) o = bilateral(o, nx, ny, 0.012);
+    return o;
   }
 
   async function heightmap(c, job) {
@@ -474,6 +477,7 @@
     const d = x.getImageData(0, 0, nx, ny).data;
     let g = new Float32Array(n);
     for (let j = 0; j < ny; j++) { const src = (ny - 1 - j) * nx; for (let i = 0; i < nx; i++) { const p = (src + i) * 4; g[j * nx + i] = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) / 255; } }
+    const gRaw = new Float32Array(n); for (let k = 0; k < n; k++) gRaw[k] = Math.pow(g[k], 0.45);   // lifted copy, so strands in dark hair are not lost
     levels(g, 1);
     if (c.invert) for (let k = 0; k < n; k++) g[k] = 1 - g[k];
     for (let p = 0; p < c.denoise; p++) g = bilateral(g, nx, ny, 0.08);
@@ -521,6 +525,10 @@
         if (S.adj.cutAuto !== false) S.adj.cut = Math.round(Math.min(0.8, Math.max(0.05, otsu(depth) - 0.04)) * 100) / 100;
         const t = S.adj.cut, sf = c.soft || 0.04;
         mask = new Float32Array(n); for (let k = 0; k < n; k++) mask[k] = smooth(t - sf, t + sf, depth[k]);
+        if (S.plainBg) {   // a plain backdrop: trust its colour, and let depth add back only what touches the subject (dark hair on a black backdrop)
+          const mc = cleanMask(colorMask(d, nx, ny, 20), nx, ny, Math.max(2, Math.round(0.006 * Math.max(nx, ny)))), near = boxBlur(mc, nx, ny, Math.max(2, Math.round(0.05 * Math.max(nx, ny))));
+          for (let k = 0; k < n; k++) mask[k] = Math.max(mc[k], mask[k] * smooth(0.02, 0.15, near[k]));
+        }
       } else mask = colorMask(d, nx, ny, 14 + (S.adj.cut ?? 0.25) * 150);
       mask = cleanMask(mask, nx, ny, Math.max(1, Math.round(0.03 / dx)));
     }
@@ -545,7 +553,7 @@
 
     busy("Adding fine detail…", 90); await frame();
     // 5. fine detail: crisp small forms from the AI depth, then texture from the photo (hair, fur, fabric)
-    let h = shape;
+    let h = shape, texAdd = null;
     if (mask) levels(h, 0.3, mask); else levels(h, 0.3);
     if (usedAI && c.detail > 0) {
       const lo = gauss(depth, nx, ny, Math.max(1, 0.012 * Math.max(nx, ny))), lo2 = gauss(depth, nx, ny, Math.max(2, 0.05 * Math.max(nx, ny)));
@@ -553,8 +561,25 @@
     }
     if (c.detail > 0) {
       // photo texture: with AI depth only a light touch of fine detail (eyes, mouth, hair), never an embossed photo
-      const lo = gauss(g, nx, ny, usedAI ? 2 : Math.max(1, c.dsize / dx)), hi = usedAI ? gauss(g, nx, ny, 0.7) : g, amt = usedAI ? c.detail * 0.32 : c.detail * 0.3;
-      for (let k = 0; k < n; k++) h[k] += (hi[k] - lo[k]) * amt;
+      if (usedAI) {
+        // Texture from the photo (hair strands, fur, fabric folds). It is measured against the local contrast, so dark hair
+        // on a dark background still shows its strands, and smooth skin or a plain wall stays smooth.
+        const sc = Math.max(nx, ny) / 640, hi = gauss(gRaw, nx, ny, 0.7 * sc), lo = gauss(gRaw, nx, ny, 3.2 * sc), band = new Float32Array(n), sq = new Float32Array(n);
+        for (let k = 0; k < n; k++) { band[k] = hi[k] - lo[k]; sq[k] = band[k] * band[k]; }
+        const v = gauss(sq, nx, ny, 9 * sc), tex = c.tex ?? 1;
+        texAdd = new Float32Array(n);   // added after the smoothing step, which would otherwise wipe the strands out
+        // keep texture where the photo has a clear direction (strands, ribs, grain) and drop it where it is just speckle
+        const jx = new Float32Array(n), jy = new Float32Array(n), jxy = new Float32Array(n);
+        for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) { const k = j * nx + i, gx = hi[k + 1] - hi[k - 1], gy = hi[k + nx] - hi[k - nx]; jx[k] = gx * gx; jy[k] = gy * gy; jxy[k] = gx * gy; }
+        const Jx = gauss(jx, nx, ny, 4 * sc), Jy = gauss(jy, nx, ny, 4 * sc), Jxy = gauss(jxy, nx, ny, 4 * sc);
+        for (let k = 0; k < n; k++) {
+          const coh = Math.sqrt((Jx[k] - Jy[k]) * (Jx[k] - Jy[k]) + 4 * Jxy[k] * Jxy[k]) / (Math.max(0, Jx[k] + Jy[k]) + 1e-7), w = 0.12 + 0.88 * smooth(0.22, 0.6, coh);
+          const t = band[k] / (Math.sqrt(Math.max(0, v[k])) + 0.012), add = Math.max(-2, Math.min(2, t)) * 0.024 * Math.min(1, w) * tex * c.detail; texAdd[k] = add === add ? add : 0;   // a blur of zeros can dip a hair below zero: never let that become a hole h[k] += band[k] * 0.1 * c.detail;
+        }
+      } else {
+        const lo = gauss(g, nx, ny, Math.max(1, c.dsize / dx)), amt = c.detail * 0.3;
+        for (let k = 0; k < n; k++) h[k] += (g[k] - lo[k]) * amt;
+      }
     }
 
     // 6. background to a flat floor
@@ -576,6 +601,8 @@
       }
     }
     for (let p = 0; p < c.soften; p++) h = boxBlur(h, nx, ny, 1);
+    for (let k = 0; k < n; k++) if (!(h[k] === h[k])) h[k] = 0;
+    if (texAdd) for (let k = 0; k < n; k++) { if (h[k] < 0.995) h[k] = Math.min(1, Math.max(0, h[k] + texAdd[k] * (mask ? mask[k] : 1))); }
     for (let k = 0; k < n; k++) h[k] = Math.min(1, Math.max(0, h[k]));
     const Z = new Float32Array(n);
     for (let k = 0; k < n; k++) Z[k] = (h[k] - 1) * c.depth;
@@ -805,6 +832,16 @@
     }
   }
 
+  // studio shots and cut-outs: when the rim of the photo is one flat colour, there is nothing behind the subject worth carving
+  function plainBackground(img) {
+    const w = 96, h = Math.max(8, Math.round(96 * img.height / img.width)), cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const x = cv.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data, m = Math.max(2, Math.round(w * 0.05)), px = [];
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if ((i < m || i >= w - m || j < m) && j < h * 0.7) { const p = (j * w + i) * 4; px.push([d[p], d[p + 1], d[p + 2]]); }   // top and upper sides: the bottom edge is usually the subject
+    const mean = [0, 1, 2].map((c) => px.reduce((a, v) => a + v[c], 0) / px.length);
+    const off = px.map((v) => Math.hypot(v[0] - mean[0], v[1] - mean[1], v[2] - mean[2])).sort((a, b) => a - b);
+    return off[Math.floor(off.length * 0.85)] < 22;   // 85% of the rim within a small distance of its average colour
+  }
   async function openPhoto(file) {
     if (!file) return;
     if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) { setStatus("Please choose a photo (JPG or PNG).", true); return; }
@@ -815,6 +852,7 @@
       const small = await Site.shrinkImage(file, 1600, 0.85);    // copy that gets emailed
       S.img = big.canvas; S.imgName = file.name; S.imgId++; S.aiCache = null; S.photoBlob = small.blob;
       if (S.lock) S.H = Math.round(S.W * big.h / big.w * 4) / 4;
+      S.plainBg = plainBackground(big.canvas);
       paintControls();
       rebuild(false);
     } catch (err) { busy(""); setStatus(err.message || "Couldn't open that photo.", true); }
