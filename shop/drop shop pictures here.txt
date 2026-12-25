@@ -1,0 +1,2 @@
+Drop pictures of shop products into this folder, then tell Claude the file name so it can be attached to the product.
+The website ignores this note.

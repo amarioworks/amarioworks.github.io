@@ -1,0 +1,3 @@
+Drop photos for this part of the website into this folder.
+On GitHub: open this folder, click Add file > Upload files, drag your pictures in, then click Commit changes.
+You can leave this note here. The website ignores it.
