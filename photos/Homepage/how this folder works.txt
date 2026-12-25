@@ -1,0 +1,13 @@
+This folder controls the featured pictures on the home page.
+
+Make one folder inside here for each item you want to feature, and put its picture(s) in it.
+The name of the folder is the title shown on the home page. Rename the folder and the title changes.
+The first picture in the folder is the one shown. Clicking it on the website opens all of that folder's pictures.
+
+To set the order, start the folder names with a number, like "1 Walnut Dining Table" and "2 Navy Kitchen".
+The number is not shown on the website. The first item is shown largest. Up to 9 items are shown.
+
+Pictures in this folder only appear on the home page. To also list a picture under All projects,
+put a copy in its category folder under photos.
+
+The website ignores this note.

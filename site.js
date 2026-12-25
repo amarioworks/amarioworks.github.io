@@ -139,7 +139,16 @@
 
   const sections = {
     work: () => {
-      const picks = featuredPhotos();
+      const picks = featuredPhotos(), home = Site.homeItems.slice(0, 9);
+      if (home.length) return `<div class="wrap reveal">
+        <div class="section-head"><div><span class="kicker">Featured work</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
+        <div class="featured">${home.map((it, i) => `
+          <a class="feat" href="#/work" data-home="${i}">
+            <img src="${esc(Site.img(it.photos[0].thumb))}" alt="${esc(it.title)}" loading="lazy">
+            <span class="feat-cap"><b>${esc(it.title)}</b>${it.photos.length > 1 ? `<i>${it.photos.length} photos</i>` : ""}</span>
+          </a>`).join("")}</div>
+        <p style="margin-top:28px"><a class="btn ghost" href="#/work">See all projects <span class="arr">→</span></a></p>
+      </div>`;
       return `<div class="wrap reveal">
         <div class="section-head"><div><span class="kicker">Featured work</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
         <div class="featured${picks.length ? "" : " empty"}">${picks.length ? picks.map((p) => `
@@ -879,6 +888,11 @@
     } else return;
     lb.hidden = false; document.body.style.overflow = "hidden";
   });
+  document.addEventListener("click", (e) => {   // a featured tile on the home page opens its own photos
+    const a = e.target.closest("[data-home]"), it = a && Site.homeItems[+a.dataset.home];
+    if (!it) return;
+    e.preventDefault(); lbList = it.photos; showLb(0); lb.hidden = false; document.body.style.overflow = "hidden";
+  });
   const closeLb = () => { lb.hidden = true; document.body.style.overflow = ""; };
   lb.querySelector(".lb-close").onclick = closeLb;
   lb.querySelector(".lb-prev").onclick = () => showLb(lbIndex - 1);
@@ -926,6 +940,17 @@
       Site.gallery = window.__SITE_DATA__.gallery;
     } else {
       [Site.content, Site.gallery] = await Promise.all([load("content.json"), load("gallery.json").catch(() => ({ categories: [] }))]);
+    }
+    // photos/Homepage is special: each folder inside it is one featured tile on the home page, titled with the folder's name
+    const pretty = (n, file) => { let t = String(n).replace(/^\d+[\s._)-]+/, ""); if (file) t = t.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " "); return t.trim() || String(n); };
+    const hc = (Site.gallery.categories || []).find((c) => /^home ?page$/i.test(c.name.trim()));
+    Site.homeItems = [];
+    if (hc) {
+      Site.gallery.categories = Site.gallery.categories.filter((c) => c !== hc);
+      for (const it of hc.items) {
+        if (it.name === hc.name) for (const p of it.photos) Site.homeItems.push({ title: pretty(p.file, true), photos: [p] });
+        else if (it.photos.length) Site.homeItems.push({ title: pretty(it.name), photos: it.photos });
+      }
     }
     Site.content.hidden ||= [];
     ["order", "covers", "descriptions"].forEach((k) => (Site.content[k] ||= {}));
