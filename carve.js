@@ -6,14 +6,19 @@
   const ORT_VER = "1.20.1";
   const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
   const MODEL_URL_DEFAULT = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx";
+  const MODEL_URL_GPU = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx";
+  const SMALL_DEVICE = innerWidth < 700 || (navigator.deviceMemory || 8) < 4;
+  // HD depth: the free Depth Anything V2 Large demo on Hugging Face (runs on their GPUs, nothing to pay)
+  const HD_SPACE = "depth-anything/Depth-Anything-V2";
+  const GRADIO_URL = "https://cdn.jsdelivr.net/npm/@gradio/client@2.8.0/dist/browser.js";
   const MODEL_CACHE = "amarioworks-models-v1";
 
   /* ---------- choices ---------- */
   const STYLES = {
-    portrait: { label: "Portrait", src: "ai", curve: 1.15, flat: 0.45, fsize: 1.5, detail: 0.6, dsize: 0.2, bg: "floor", cut: 0.25, soft: 0.04, denoise: 2, soften: 1, lift: 0.12 },
-    pet:      { label: "Pet", src: "ai", curve: 1.1, flat: 0.4, fsize: 1.5, detail: 1.0, dsize: 0.15, bg: "floor", cut: 0.25, soft: 0.05, denoise: 1, soften: 0, lift: 0.12 },
-    scene:    { label: "Landscape / scene", src: "ai", curve: 0.9, flat: 0.55, fsize: 3, detail: 0.5, dsize: 0.3, bg: "keep", denoise: 2, soften: 1 },
-    object:   { label: "Object", src: "ai", curve: 1.2, flat: 0.3, fsize: 2, detail: 0.4, dsize: 0.2, bg: "floor", cut: 0.3, soft: 0.03, denoise: 2, soften: 1, lift: 0.12 },
+    portrait: { label: "Portrait", src: "hd", curve: 1, flat: 0.55, depth: 0.5, fsize: 1.5, detail: 0.7, dsize: 0.2, bg: "keep", cut: 0.25, soft: 0.04, denoise: 2, soften: 1, lift: 0.12, pillow: 0.35 },
+    pet:      { label: "Pet", src: "hd", curve: 1, flat: 0.5, depth: 0.5, fsize: 1.5, detail: 1.0, dsize: 0.15, bg: "keep", cut: 0.25, soft: 0.05, denoise: 1, soften: 0, lift: 0.12, pillow: 0.4 },
+    scene:    { label: "Landscape / scene", src: "hd", curve: 1, flat: 0.6, depth: 0.5, round: 0.03, fsize: 3, detail: 0.5, dsize: 0.3, bg: "keep", denoise: 2, soften: 1 },
+    object:   { label: "Object", src: "hd", curve: 1, flat: 0.4, depth: 0.5, fsize: 2, detail: 0.4, dsize: 0.2, bg: "floor", cut: 0.3, soft: 0.03, denoise: 2, soften: 1, lift: 0.12, pillow: 0.4 },
     logo:     { label: "Logo / text", src: "photo", curve: 1, flat: 0, fsize: 1, detail: 0, dsize: 0.2, bg: "keep", denoise: 0, soften: 2, invert: true },
   };
   const WOODS = {
@@ -29,30 +34,34 @@
     { k: "depth",  label: "Carving depth", min: 0.05, max: 1.25, step: 0.01, unit: "in", hint: "How deep the highest and lowest points are apart." },
     { k: "stock",  label: "Board thickness", min: 0.5, max: 2.5, step: 0.125, unit: "in" },
     { k: "curve",  label: "Depth contrast", min: 0.5, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) + "×", hint: "Higher pushes the front of the subject further out." },
-    { k: "flat",   label: "Flatten big shapes", min: 0, max: 0.9, step: 0.05, fmt: pct, hint: "Squeezes large forms so faces and fine detail read better (bas-relief)." },
+    { k: "flat",   label: "Balance near and far", min: 0, max: 0.9, step: 0.05, fmt: pct, hint: "Spends the carving depth where the picture is, so far-apart things don't waste it." },
     { k: "detail", label: "Surface detail", min: 0, max: 1.5, step: 0.05, fmt: pct, hint: "Adds texture from the photo: hair, fur, wood grain." },
     { k: "dsize",  label: "Detail size", min: 0.05, max: 0.6, step: 0.01, unit: "in", show: (c) => c.detail > 0 },
     { k: "soften", label: "Smoothing", min: 0, max: 6, step: 1, fmt: (v) => v ? String(v) : "off", hint: "Rounds off noise so the bit leaves a cleaner surface." },
-    { k: "cut",    label: "Background cut-off", min: 0.02, max: 0.8, step: 0.01, fmt: pct, show: (c) => c.src === "ai" && c.bg === "floor", hint: "Raise it to drop more of the background to the flat floor." },
-    { k: "lift",   label: "Subject height off the floor", min: 0, max: 0.6, step: 0.01, fmt: pct, show: (c) => c.src === "ai" && c.bg === "floor" },
+    { k: "cut",    label: (c) => c.src === "ai" ? "Background cut-off" : "Background sensitivity", min: 0.02, max: 0.8, step: 0.01, fmt: pct, show: (c) => c.bg === "floor", hint: "Move it until only your subject is left in the photo preview below the 3D view." },
+    { k: "fine",   label: "AI detail", min: 1, max: 3, step: 1, fmt: (v) => ["", "Fast", "Fine", "Finest (slow)"][v], show: (c) => c.src !== "photo", hint: "The AI looks again at zoomed-in parts of the photo to find faces, hands and small things. Finest takes the longest." },
+    { k: "round",  label: "Rounded edges", min: 0.01, max: 0.1, step: 0.005, fmt: (v) => Math.round(v * 1000) / 10 + "%", show: (c) => c.src !== "photo", hint: "How softly people and objects round up off whatever is behind them." },
+    { k: "pillow", label: "Subject roundness", min: 0, max: 1, step: 0.05, fmt: pct, show: (c) => c.bg === "floor", hint: "Rounds the subject up off the background, like a carved medallion." },
+    { k: "lift",   label: "Subject height off the floor", min: 0, max: 0.6, step: 0.01, fmt: pct, show: (c) => c.bg === "floor" },
     { k: "border", label: "Border width", min: 0, max: 2, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
     { k: "fade",   label: "Border slope", min: 0.05, max: 1.5, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
   ];
   function pct(v) { return Math.round(v * 100) + "%"; }
-  const ADJ_DEFAULTS = { depth: 0.3, stock: 0.75, border: 0.5, fade: 0.35, dsize: 0.2, lift: 0, cut: 0.25, soft: 0.04, fsize: 1.5, denoise: 1, bg: "keep", invert: false };
+  const ADJ_DEFAULTS = { depth: 0.3, stock: 0.75, border: 0.5, fade: 0.35, dsize: 0.2, lift: 0, cut: 0.25, soft: 0.04, fsize: 1.5, denoise: 1, bg: "keep", invert: false, pillow: 0, cutAuto: true, round: 0.045, fine: 2 };
   const styleAdj = (style) => {
     const st = STYLES[style], o = {};
-    for (const k of ["src", "curve", "flat", "detail", "dsize", "soften", "bg", "cut", "lift", "invert", "fsize", "soft", "denoise"]) o[k] = st[k] ?? ADJ_DEFAULTS[k];
+    for (const k of ["src", "curve", "flat", "detail", "dsize", "soften", "bg", "cut", "lift", "invert", "fsize", "soft", "denoise", "pillow", "round", "depth"]) o[k] = st[k] ?? ADJ_DEFAULTS[k];
+    o.cutAuto = true;
     return o;
   };
   const SHAPES = { rect: "Rectangle", border: "With border", oval: "Oval" };
-  const N_SAMPLES = 360;          // samples on the long side (preview + height map)
+  const N_SAMPLES = SMALL_DEVICE ? 440 : 640;   // samples on the long side (preview + height map)
   const STL_SAMPLES = 220;        // samples on the long side of the emailed STL (keeps it ~3–5 MB)
 
   /* ---------- state (kept while you browse the site) ---------- */
   const S = {
     img: null, imgName: "", imgId: 0, photoBlob: null,
-    style: "portrait", wood: "walnut", shape: "rect",
+    style: "portrait", wood: "walnut", shape: "rect", look: "clay",
     adj: { ...ADJ_DEFAULTS, ...styleAdj("portrait") },
     W: 12, H: 9, lock: true,
     session: null, model: "idle", modelPct: 0, aiCache: null,
@@ -75,7 +84,28 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const inch = (v) => (Math.round(v * 100) / 100) + "″";
   function setStatus(msg, err) { S.status = msg || ""; S.statusErr = !!err; const s = $("cv-status"); if (s) { s.textContent = S.status; s.classList.toggle("err", S.statusErr); } }
-  function busy(msg) { S.busy = !!msg; const b = $("cv-busy"); if (b) { b.hidden = !msg; $("cv-busy-t").textContent = msg || ""; } }
+  /* progress overlay: busy(message, percent, creepTo, seconds). Without a percent the bar just runs.
+     With creepTo, the bar keeps moving toward it while a step with no real progress (like the AI) works. */
+  const P = { cur: 0, timer: 0 };
+  function paintBar() {
+    const bar = $("cv-pbar"), pct = $("cv-ppct"); if (!bar) return;
+    bar.classList.toggle("indet", P.cur == null);
+    if (P.cur != null) { bar.firstElementChild.style.width = P.cur + "%"; pct.textContent = Math.round(P.cur) + "%"; } else pct.textContent = "";
+  }
+  function busy(msg, pct, creepTo, secs) {
+    S.busy = !!msg; clearInterval(P.timer);
+    const b = $("cv-busy");
+    if (b) { b.hidden = !msg; $("cv-busy-t").textContent = msg || ""; }
+    if (!msg) { P.cur = 0; return; }
+    P.cur = pct == null ? null : Math.max(pct, P.cur || 0);
+    paintBar();
+    if (creepTo != null && P.cur != null) {
+      const t0 = Date.now(), from = P.cur;
+      P.timer = setInterval(() => { const t = (Date.now() - t0) / 1000 / (secs || 10); P.cur = from + (creepTo - from) * (1 - Math.exp(-2.2 * t)); paintBar(); }, 120);
+    }
+  }
+  // let the bar paint before heavy work (with a fallback so a hidden tab never stalls)
+  const frame = () => new Promise((r) => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 60); });
 
   /* ---------- AI model ---------- */
   async function fetchModel(url) {
@@ -89,7 +119,7 @@
       const { done, value } = await reader.read(); if (done) break;
       parts.push(value); got += value.length;
       S.modelPct = Math.min(99, Math.round(got / total * 100));
-      if (S.busy) busy(`Downloading the AI depth model… ${S.modelPct}% (one time only)`);
+      if (S.busy) busy(`Downloading the AI depth model (one time only)… ${S.modelPct}%`, 10 + S.modelPct * 0.4);
     }
     const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
     try { if (cache) await cache.put(url, new Response(buf, { headers: { "content-type": "application/octet-stream" } })); } catch {}
@@ -102,13 +132,25 @@
     modelPromise ||= (async () => {
       S.model = "loading";
       try {
-        await loadScript(ORT_BASE + "ort.wasm.min.js");
+        // graphics-card AI (WebGPU) when the browser has it: faster, so it can look at the photo in more detail
+        let gpu = false;
+        if (navigator.gpu) { try { gpu = !!(await navigator.gpu.requestAdapter()); } catch { gpu = false; } }
+        await loadScript(ORT_BASE + (gpu ? "ort.webgpu.min.js" : "ort.wasm.min.js"));
         ort.env.wasm.wasmPaths = ORT_BASE;
         ort.env.wasm.numThreads = 1;
+        if (gpu) {
+          try {
+            const buf = await fetchModel(Site.content.site.carveModelGpu || MODEL_URL_GPU);
+            if (S.busy) busy("Starting the AI…", 52);
+            S.session = await ort.InferenceSession.create(buf, { executionProviders: ["webgpu"], graphOptimizationLevel: "all" });
+            S.ep = "webgpu"; S.model = "ready";
+            return true;
+          } catch (err) { console.warn("WebGPU AI failed, using the standard one:", err); }
+        }
         const buf = await fetchModel(Site.content.site.carveModel || MODEL_URL_DEFAULT);
-        if (S.busy) busy("Starting the AI…");
+        if (S.busy) busy("Starting the AI…", 52);
         S.session = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
-        S.model = "ready";
+        S.ep = "wasm"; S.model = "ready";
         return true;
       } catch (err) {
         console.warn("AI depth unavailable:", err);
@@ -118,7 +160,61 @@
     })();
     return modelPromise;
   }
-  async function aiDepth(crop, res = 518) {
+  /* ---------- HD depth from the cloud ---------- */
+  const timeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what + " took too long")), ms))]);
+  // minimal PNG reader for the 16-bit greyscale depth file (keeps smooth depth, no stair steps)
+  async function decodePng16(buf) {
+    const b = new Uint8Array(buf), dv = new DataView(buf);
+    let p = 8, w = 0, h = 0, depthBits = 0, ctype = 0; const idat = [];
+    while (p < b.length) {
+      const len = dv.getUint32(p), type = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
+      if (type === "IHDR") { w = dv.getUint32(p + 8); h = dv.getUint32(p + 12); depthBits = b[p + 16]; ctype = b[p + 17]; }
+      else if (type === "IDAT") idat.push(b.subarray(p + 8, p + 8 + len));
+      else if (type === "IEND") break;
+      p += 12 + len;
+    }
+    if (ctype !== 0 || (depthBits !== 16 && depthBits !== 8)) throw new Error("unexpected PNG type");
+    const raw = new Uint8Array(await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+    const bpp = depthBits / 8, stride = w * bpp, out = new Float32Array(w * h), prev = new Uint8Array(stride), cur = new Uint8Array(stride);
+    for (let y = 0; y < h; y++) {
+      const f = raw[y * (stride + 1)], row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+      for (let i = 0; i < stride; i++) {
+        const a = i >= bpp ? cur[i - bpp] : 0, up = prev[i], c = i >= bpp ? prev[i - bpp] : 0; let v = row[i];
+        if (f === 1) v += a; else if (f === 2) v += up; else if (f === 3) v += (a + up) >> 1;
+        else if (f === 4) { const pp = a + up - c, pa = Math.abs(pp - a), pb = Math.abs(pp - up), pc = Math.abs(pp - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? up : c; }
+        cur[i] = v & 255;
+      }
+      for (let x = 0; x < w; x++) out[y * w + x] = bpp === 2 ? (cur[x * 2] << 8 | cur[x * 2 + 1]) / 65535 : cur[x] / 255;
+      prev.set(cur);
+    }
+    return { D: out, w, h };
+  }
+  async function hdDepth(crop) {
+    const key = "hd|" + S.imgId + "|" + crop.map(Math.round).join(",");
+    if (S.hdCache && S.hdCache.key === key) return S.hdCache;
+    const [sx, sy, sw, sh] = crop, k = Math.min(1, 1024 / Math.max(sw, sh));
+    const cv = document.createElement("canvas"); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+    cv.getContext("2d").drawImage(S.img, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.92));
+    const { Client, handle_file } = await import(GRADIO_URL);
+    const client = await timeout(Client.connect(HD_SPACE), 40000, "Connecting to the HD AI");
+    const res = await timeout(client.predict("/on_submit", { image: handle_file(blob) }), 150000, "The HD AI");
+    const files = res.data || [], f16 = files[2], f8 = files[1];
+    let out = null;
+    try { out = await decodePng16(await (await fetch(f16.url || f16)).arrayBuffer()); }
+    catch (err) {
+      const bmp = await createImageBitmap(await (await fetch(f8.url || f8)).blob());
+      const c2 = document.createElement("canvas"); c2.width = bmp.width; c2.height = bmp.height;
+      const x2 = c2.getContext("2d"); x2.drawImage(bmp, 0, 0); const d = x2.getImageData(0, 0, bmp.width, bmp.height).data;
+      out = { D: new Float32Array(bmp.width * bmp.height), w: bmp.width, h: bmp.height };
+      for (let i = 0; i < out.D.length; i++) out.D[i] = d[i * 4] / 255;
+    }
+    levels(out.D, 0.5);
+    S.hdCache = { key, ...out };
+    return S.hdCache;
+  }
+
+  async function aiDepth(crop, res = S.ep === "webgpu" ? 1022 : SMALL_DEVICE ? 518 : 770) {
     const key = S.imgId + "|" + crop.join(",") + "|" + res;
     if (S.aiCache && S.aiCache.key === key) return S.aiCache;
     const [sx, sy, sw, sh] = crop, sc = res / Math.max(sw, sh);
@@ -137,6 +233,41 @@
     levels(D, 1);
     S.aiCache = { key, D, w: ow, h: oh };
     return S.aiCache;
+  }
+
+  // Fine detail: after the whole-photo pass, the AI looks again at zoomed-in tiles. Up close it sees faces,
+  // hands and small objects it misses from far away. The tiles' fine detail is laid over the whole-photo depth.
+  async function fineDepth(kind, crop, n, step) {
+    const key = kind + "|" + S.imgId + "|" + crop.map(Math.round).join(",") + "|" + n;
+    if (S.fineCache && S.fineCache.key === key) return S.fineCache;
+    const run = kind === "hd" ? hdDepth : aiDepth;
+    const b0 = await run(crop), base = { D: Float32Array.from(b0.D), w: b0.w, h: b0.h };
+    if (n < 2) return (S.fineCache = { key, ...base, tiles: 0 });
+    const f = n === 2 ? 0.6 : 0.45, RW = Math.round(base.w / f), RH = Math.round(base.h / f), N = RW * RH;
+    const up = resample(base.D, base.w, base.h, RW, RH, false), sg = 0.02 * Math.max(RW, RH);
+    const acc = new Float32Array(N), ws = new Float32Array(N), [sx, sy, sw, sh] = crop;
+    let done = 0, good = 0;
+    const one = async (i, j) => {
+      try {
+        const tw = sw * f, th = sh * f, t = await run([sx + (sw - tw) * i / (n - 1), sy + (sh - th) * j / (n - 1), tw, th].map(Math.round));
+        const gw = Math.round(RW * f), gh = Math.round(RH * f), gx0 = Math.round((RW - gw) * i / (n - 1)), gy0 = Math.round((RH - gh) * j / (n - 1));
+        const d = resample(t.D, t.w, t.h, gw, gh, false);
+        // match the tile's scale to the whole-photo depth
+        let sd = 0, sb = 0, m = 0; for (let y = 0; y < gh; y += 3) for (let x = 0; x < gw; x += 3) { sd += d[y * gw + x]; sb += up[(gy0 + y) * RW + gx0 + x]; m++; }
+        sd /= m; sb /= m; let cv = 0, vr = 0; for (let y = 0; y < gh; y += 3) for (let x = 0; x < gw; x += 3) { const a = d[y * gw + x] - sd; cv += a * (up[(gy0 + y) * RW + gx0 + x] - sb); vr += a * a; }
+        const a = cv / (vr || 1); if (!(a > 0.02)) throw new Error("tile did not match");
+        const lo = gauss(d, gw, gh, sg), fe = 0.2;
+        for (let y = 0; y < gh; y++) { const wy = Math.min(j > 0 ? y / (gh * fe) : 1, j < n - 1 ? (gh - 1 - y) / (gh * fe) : 1, 1);
+          for (let x = 0; x < gw; x++) { const w = Math.max(0.001, Math.min(wy, i > 0 ? x / (gw * fe) : 1, i < n - 1 ? (gw - 1 - x) / (gw * fe) : 1)), k = (gy0 + y) * RW + gx0 + x; acc[k] += (d[y * gw + x] - lo[y * gw + x]) * a * w; ws[k] += w; } }
+        good++;
+      } catch (err) { console.warn("detail tile skipped:", err); }
+      done++; step && step(done, n * n);
+    };
+    const jobs = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) jobs.push([i, j]);
+    if (kind === "hd") await Promise.all(jobs.map(([i, j]) => one(i, j))); else for (const [i, j] of jobs) await one(i, j);
+    const lowB = gauss(up, RW, RH, sg), D = new Float32Array(N);
+    for (let k = 0; k < N; k++) { const t = Math.min(1, ws[k]); D[k] = lowB[k] + (ws[k] > 0 ? acc[k] / ws[k] : 0) * t + (up[k] - lowB[k]) * (1 - t); }
+    return (S.fineCache = { key, D, w: RW, h: RH, tiles: good });
   }
 
   /* ---------- filters ---------- */
@@ -192,9 +323,131 @@
   /* ---------- photo -> height ---------- */
   function cfg() {
     const a = S.adj;
-    const src = a.src === "ai" && S.model === "failed" ? "photo" : a.src;
+    let src = a.src;
+    if (src === "hd" && S.hdFailed) src = "ai";
+    if (src === "ai" && S.model === "failed") src = "photo";
     return { ...STYLES[S.style], ...a, src, shape: S.shape, border: S.shape === "rect" ? 0 : a.border, fade: S.shape === "rect" ? 0 : a.fade };
   }
+  /* ---------- background removal ---------- */
+  // threshold that best splits near from far (Otsu), on 0..1 values
+  function otsu(a, mask) {
+    const bins = 64, hist = new Float64Array(bins); let tot = 0;
+    for (let k = 0; k < a.length; k++) { hist[Math.min(bins - 1, Math.floor(a[k] * bins))]++; tot++; }
+    let sum = 0; for (let b = 0; b < bins; b++) sum += b * hist[b];
+    let wB = 0, sB = 0, best = 0, thr = 0.3;
+    for (let b = 0; b < bins; b++) {
+      wB += hist[b]; if (!wB) continue; const wF = tot - wB; if (!wF) break;
+      sB += b * hist[b]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2;
+      if (v > best) { best = v; thr = (b + 0.5) / bins; }
+    }
+    return thr;
+  }
+  // photo without AI: grow the background in from the edges by colour similarity
+  function colorMask(d, nx, ny, tol) {
+    const n = nx * ny, rgb = (k) => [d[k * 4], d[k * 4 + 1], d[k * 4 + 2]];
+    const border = [];
+    for (let i = 0; i < nx; i++) border.push(i, (ny - 1) * nx + i);
+    for (let j = 1; j < ny - 1; j++) border.push(j * nx, j * nx + nx - 1);
+    const med = [0, 1, 2].map((c) => { const v = border.map((k) => d[k * 4 + c]).sort((a, b) => a - b); return v[v.length >> 1]; });
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const bg = new Uint8Array(n), q = new Int32Array(n); let qh = 0, qt = 0;
+    for (const k of border) if (!bg[k] && dist(rgb(k), med) < tol * 1.3) { bg[k] = 1; q[qt++] = k; }
+    while (qh < qt) {
+      const k = q[qh++], i = k % nx, j = (k / nx) | 0, ck = rgb(k);
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+        const m = jj * nx + ii; if (bg[m]) continue;
+        const cm = rgb(m), dm = dist(cm, med);
+        if (dm < tol || (dist(cm, ck) < tol * 0.3 && dm < tol * 2.2)) { bg[m] = 1; q[qt++] = m; }
+      }
+    }
+    const mask = new Float32Array(n);   // grid rows run bottom-up
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) mask[j * nx + i] = bg[(ny - 1 - j) * nx + i] ? 0 : 1;
+    return mask;
+  }
+  function cleanMask(m, nx, ny, r) {
+    const b = boxBlur(boxBlur(m, nx, ny, r), nx, ny, r);
+    for (let k = 0; k < b.length; k++) b[k] = smooth(0.35, 0.65, b[k]);
+    return b;
+  }
+
+  /* ---------- bas-relief: squeeze big height changes, keep small ones (gradient domain) ---------- */
+  function poisson(div, nx, ny) {
+    // solve laplacian(h) = div with free (Neumann) edges, coarse-to-fine Gauss-Seidel
+    const L = [{ rhs: div, nx, ny }];
+    while (Math.min(L[L.length - 1].nx, L[L.length - 1].ny) > 12) {
+      const p = L[L.length - 1], cx = Math.ceil(p.nx / 2), cy = Math.ceil(p.ny / 2), r = new Float32Array(cx * cy), c = new Float32Array(cx * cy);
+      for (let j = 0; j < p.ny; j++) for (let i = 0; i < p.nx; i++) { const k = (j >> 1) * cx + (i >> 1); r[k] += p.rhs[j * p.nx + i]; c[k]++; }
+      for (let k = 0; k < r.length; k++) r[k] = r[k] / c[k] * 4;   // twice the spacing: 4x the right-hand side
+      L.push({ rhs: r, nx: cx, ny: cy });
+    }
+    let h = null;
+    for (let l = L.length - 1; l >= 0; l--) {
+      const { rhs, nx: w, ny: hh } = L[l];
+      const cur = new Float32Array(w * hh);
+      if (h) { const pw = L[l + 1].nx; for (let j = 0; j < hh; j++) for (let i = 0; i < w; i++) cur[j * w + i] = h[(j >> 1) * pw + (i >> 1)]; }
+      const iters = l === L.length - 1 ? 300 : 60;
+      for (let it = 0; it < iters; it++) {
+        for (let j = 0; j < hh; j++) for (let i = 0; i < w; i++) {
+          const k = j * w + i; let s = 0, c = 0;
+          if (i > 0) { s += cur[k - 1]; c++; } if (i < w - 1) { s += cur[k + 1]; c++; }
+          if (j > 0) { s += cur[k - w]; c++; } if (j < hh - 1) { s += cur[k + w]; c++; }
+          cur[k] = (s - rhs[k]) / c;
+        }
+      }
+      h = cur;
+    }
+    return h;
+  }
+  function basRelief(a, nx, ny, strength, mask) {
+    const n = nx * ny, gx = new Float32Array(n), gy = new Float32Array(n), alpha = 4 + strength * 60;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i;
+      let x = i < nx - 1 ? a[k + 1] - a[k] : 0, y = j < ny - 1 ? a[k + nx] - a[k] : 0;
+      // silhouette jumps against the background are left to the mask, not the relief
+      if (mask && i < nx - 1 && Math.abs(mask[k + 1] - mask[k]) > 0.5) x = 0;
+      if (mask && j < ny - 1 && Math.abs(mask[k + nx] - mask[k]) > 0.5) y = 0;
+      gx[k] = x / (1 + alpha * Math.abs(x)); gy[k] = y / (1 + alpha * Math.abs(y));
+    }
+    const div = new Float32Array(n);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; div[k] = gx[k] - (i > 0 ? gx[k - 1] : 0) + gy[k] - (j > 0 ? gy[k - nx] : 0); }
+    return poisson(div, nx, ny);
+  }
+
+  /* ---------- photo -> height ---------- */
+  // Sculpted relief from AI depth: the height is spent where the picture is, and every jump in depth
+  // (a person in front of a wall) becomes a rounded shoulder, so figures stand up like carved forms.
+  function sculpt(depth, nx, ny, eq, round, mask) {
+    const n = nx * ny, D = Float32Array.from(depth);
+    if (mask) levels(D, 0.5, mask); else levels(D, 0.5);
+    const hist = new Float32Array(1024); for (let k = 0; k < n; k++) hist[Math.min(1023, D[k] * 1023 | 0)]++;
+    let acc = 0; for (let b = 0; b < 1024; b++) { acc += hist[b]; hist[b] = acc / n; }
+    for (let k = 0; k < n; k++) D[k] = (1 - eq) * D[k] + eq * hist[Math.min(1023, D[k] * 1023 | 0)];
+    levels(D, 0.5);
+    const L = SMALL_DEVICE ? 32 : 48, r = Math.max(1.5, round * Math.max(nx, ny)), out = new Float32Array(n), dist = new Float32Array(n);
+    const A = 1, B = 1.4142, BIG = 1e9;
+    for (let l = 0; l < L; l++) {
+      const t = (l + 0.5) / L;
+      for (let k = 0; k < n; k++) dist[k] = D[k] > t ? BIG : 0;
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i; let v = dist[k]; if (!v) continue;
+        if (i > 0) v = Math.min(v, dist[k - 1] + A);
+        if (j > 0) { v = Math.min(v, dist[k - nx] + A); if (i > 0) v = Math.min(v, dist[k - nx - 1] + B); if (i < nx - 1) v = Math.min(v, dist[k - nx + 1] + B); }
+        dist[k] = v;
+      }
+      for (let j = ny - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) {
+        const k = j * nx + i; let v = dist[k]; if (!v) continue;
+        if (i < nx - 1) v = Math.min(v, dist[k + 1] + A);
+        if (j < ny - 1) { v = Math.min(v, dist[k + nx] + A); if (i < nx - 1) v = Math.min(v, dist[k + nx + 1] + B); if (i > 0) v = Math.min(v, dist[k + nx - 1] + B); }
+        dist[k] = v;
+        const u = Math.min(1, v / r);
+        out[k] += 0.5 * Math.sqrt(1 - (1 - u) * (1 - u)) + 0.5 * u * (2 - u);
+      }
+    }
+    for (let k = 0; k < n; k++) out[k] /= L;
+    return out;
+  }
+
   async function heightmap(c, job) {
     const iw = S.img.width, ih = S.img.height;
     const W = S.W, Hin = S.H;
@@ -217,39 +470,93 @@
     if (c.invert) for (let k = 0; k < n; k++) g[k] = 1 - g[k];
     for (let p = 0; p < c.denoise; p++) g = bilateral(g, nx, ny, 0.08);
 
-    let shape, usedAI = false, ai = null;
+    // 1. AI depth (near = 1)
+    let ai = null, depth = null, usedAI = false;
+    S.depthBy = "photo";
+    if (c.src === "hd") {
+      try {
+        busy("HD AI is reading the depth of your photo… (usually 10–40 seconds)", 10, 68, 25); await frame();
+        const passes = c.fine ?? 2;
+        const hd = await fineDepth("hd", crop, passes, (d, t) => busy(`HD AI is looking closer for faces and fine detail… (${d} of ${t})`, 30 + 38 * d / t));
+        S.tiles = hd.tiles;
+        if (job !== S.job) return false;
+        depth = resample(hd.D, hd.w, hd.h, nx, ny);
+        depth = bilateral(depth, nx, ny, hd.tiles ? 0.012 : 0.04);
+        usedAI = true; S.depthBy = "hd";
+      } catch (err) {
+        console.warn("HD depth unavailable:", err);
+        S.hdFailed = true;
+        if (job !== S.job) return false;
+        busy("The HD AI is busy, using the AI on this device instead…", 12);
+        await ensureModel();
+        if (job !== S.job) return false;
+        c = { ...c, src: S.session ? "ai" : "photo" };
+      }
+    }
     if (c.src === "ai" && S.session) {
-      busy("The AI is reading the depth of your photo…");
+      busy("The AI is reading the depth of your photo…", 55, 72, SMALL_DEVICE ? 14 : 6);
       await sleep(30);
-      ai = await aiDepth(crop);
+      ai = await fineDepth("ai", crop, c.fine ?? 2, (d, t) => busy(`The AI is looking closer for faces and fine detail… (${d} of ${t})`, 58 + 14 * d / t));
+      S.tiles = ai.tiles;
       if (job !== S.job) return false;
-      shape = resample(ai.D, ai.w, ai.h, nx, ny);
-      for (let p = 0; p < 2; p++) shape = bilateral(shape, nx, ny, 0.05);
-      usedAI = true;
-    } else shape = Float32Array.from(g);
-    busy("Shaping the relief…"); await sleep(10);
-    const raw = Float32Array.from(shape);
+      depth = resample(ai.D, ai.w, ai.h, nx, ny);
+      for (let p = 0; p < (ai.tiles ? 1 : 2); p++) depth = bilateral(depth, nx, ny, ai.tiles ? 0.015 : 0.05);
+      usedAI = true; S.depthBy = "ai";
+    }
+    busy("Shaping the relief…", 74); await frame();
 
-    if (c.curve !== 1) { const p = 1 / c.curve; for (let k = 0; k < n; k++) shape[k] = 1 - Math.pow(1 - shape[k], p); }
-    if (c.flat > 0) {
-      const base = gauss(shape, nx, ny, Math.max(1, c.fsize / dx));
-      for (let k = 0; k < n; k++) shape[k] = shape[k] - base[k] * c.flat;
-      levels(shape, 0.2);
+    // 2. remove the background (AI: by depth; photo: by colour from the edges)
+    let mask = null;
+    if (c.bg === "floor") {
+      busy("Removing the background…", 78); await frame();
+      if (usedAI) {
+        if (S.adj.cutAuto !== false) S.adj.cut = Math.round(Math.min(0.8, Math.max(0.05, otsu(depth) - 0.04)) * 100) / 100;
+        const t = S.adj.cut, sf = c.soft || 0.04;
+        mask = new Float32Array(n); for (let k = 0; k < n; k++) mask[k] = smooth(t - sf, t + sf, depth[k]);
+      } else mask = colorMask(d, nx, ny, 14 + (S.adj.cut ?? 0.25) * 150);
+      mask = cleanMask(mask, nx, ny, Math.max(1, Math.round(0.03 / dx)));
     }
+
+    // 3. the big shape: AI depth or the photo's shading, with big height jumps squeezed (bas-relief)
+    let shape = usedAI ? Float32Array.from(depth) : Float32Array.from(g);
+    if (mask) levels(shape, 0.5, mask); else levels(shape, 0.5);
+    const bend = () => { if (c.curve !== 1) { const pw = 1 / c.curve; for (let k = 0; k < n; k++) shape[k] = 1 - Math.pow(1 - Math.min(1, Math.max(0, shape[k])), pw); } };
+    if (usedAI) { busy("Sculpting the relief…", 83); await frame(); shape = sculpt(depth, nx, ny, Math.min(0.95, c.flat), c.round ?? 0.045, mask); bend(); }
+    else { bend(); if (c.flat > 0) { busy("Sculpting the relief…", 83); await frame(); shape = basRelief(shape, nx, ny, c.flat, mask); } }
+    if (mask) levels(shape, 0.5, mask); else levels(shape, 0.5);
+
+    // 4. roundness: a smooth dome over the subject so it rises off the background
+    if (mask && c.pillow > 0) {
+      let p = Float32Array.from(mask); const r = Math.max(1, Math.round(Math.min(W, H) * 0.1 / dx));
+      for (let it = 0; it < 3; it++) p = boxBlur(p, nx, ny, r);
+      levels(p, 0.5, mask);
+      for (let k = 0; k < n; k++) p[k] = Math.pow(Math.max(0, p[k]), 0.75) * mask[k];
+      const wp = usedAI ? c.pillow * 0.6 : c.pillow;
+      for (let k = 0; k < n; k++) shape[k] = shape[k] * (1 - wp) + p[k] * wp;
+    }
+
+    busy("Adding fine detail…", 90); await frame();
+    // 5. fine detail: crisp small forms from the AI depth, then texture from the photo (hair, fur, fabric)
     let h = shape;
-    if (c.detail > 0) {
-      const lo = gauss(g, nx, ny, Math.max(1, c.dsize / dx)), amt = usedAI ? c.detail : c.detail * 0.5;
-      for (let k = 0; k < n; k++) h[k] = shape[k] + (g[k] - lo[k]) * amt;
+    if (mask) levels(h, 0.3, mask); else levels(h, 0.3);
+    if (usedAI && c.detail > 0) {
+      const lo = gauss(depth, nx, ny, Math.max(1, 0.012 * Math.max(nx, ny))), lo2 = gauss(depth, nx, ny, Math.max(2, 0.05 * Math.max(nx, ny)));
+      for (let k = 0; k < n; k++) { const a = 0.025 * Math.tanh((depth[k] - lo[k]) / 0.025), b = 0.05 * Math.tanh((depth[k] - lo2[k]) / 0.05); h[k] += (a * (S.tiles ? 3.4 : 1.6) + b * 0.6) * c.detail; }   // soft-limited so outlines don't ring
     }
-    const bg = usedAI ? c.bg : "keep";       // background cut-off only makes sense with real depth
-    if (bg === "floor") {
-      const mask = new Float32Array(n);
-      for (let k = 0; k < n; k++) mask[k] = smooth(c.cut - c.soft, c.cut + c.soft, raw[k]);
+    if (c.detail > 0) {
+      // photo texture: with AI depth only a light touch of fine detail (eyes, mouth, hair), never an embossed photo
+      const lo = gauss(g, nx, ny, usedAI ? 2 : Math.max(1, c.dsize / dx)), hi = usedAI ? gauss(g, nx, ny, 0.7) : g, amt = usedAI ? c.detail * 0.32 : c.detail * 0.3;
+      for (let k = 0; k < n; k++) h[k] += (hi[k] - lo[k]) * amt;
+    }
+
+    // 6. background to a flat floor
+    if (mask) {
       levels(h, 0.5, mask);
-      const L = c.lift || 0;
-      for (let k = 0; k < n; k++) h[k] = (L + (1 - L) * h[k]) * mask[k];
+      const Lf = c.lift || 0;
+      for (let k = 0; k < n; k++) h[k] = (Lf + (1 - Lf) * h[k]) * mask[k];
     } else levels(h, 0.5);
 
+    // 7. border / oval frame
     if (c.shape !== "rect" && (c.border > 0 || c.fade > 0)) {
       const B = Math.max(0, Math.min(c.border, Math.min(W, H) * 0.12)), F = Math.max(1e-6, c.fade);
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -265,7 +572,7 @@
     const Z = new Float32Array(n);
     for (let k = 0; k < n; k++) Z[k] = (h[k] - 1) * c.depth;
     if (job !== S.job) return false;
-    Object.assign(S, { Z, H01: h, nx, ny, dx, gW: W, gH: H, crop, usedAI, ai });
+    Object.assign(S, { Z, H01: h, nx, ny, dx, gW: W, gH: H, crop, usedAI, ai, mask });
     return true;
   }
 
@@ -296,18 +603,24 @@
     r.outputEncoding = THREE.sRGBEncoding;
     const sc = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(32, 1, 0.05, 500); cam.up.set(0, 0, 1);
-    sc.add(new THREE.HemisphereLight(0xfff3e4, 0x2a1e16, 0.55));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.05); sc.add(sun);
+    const hemi = new THREE.HemisphereLight(0xfff3e4, 0x2a1e16, 0.32); sc.add(hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.35); sc.add(sun);
     const rim = new THREE.DirectionalLight(0xffb98a, 0.25); sc.add(rim);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0 });
-    Object.assign(R3, { r, sc, cam, sun, rim, mat, th: -Math.PI / 2.2, ph: 0.62, dist: 20, tgt: new THREE.Vector3() });
+    Object.assign(R3, { r, sc, cam, sun, rim, mat, hemi, th: -Math.PI / 2.2, ph: 0.62, dist: 20, tgt: new THREE.Vector3() });
     setWood();
   }
   function setWood() {
     if (!R3.mat) return;
-    if (R3.mat.map) R3.mat.map.dispose();
-    R3.mat.map = grainTexture(WOODS[S.wood].color);
-    R3.mat.color.set(0xffffff);
+    if (R3.mat.map) { R3.mat.map.dispose(); R3.mat.map = null; }
+    if (S.look === "clay") {
+      // plain studio clay shows every detail of the relief
+      R3.mat.color.set(0xd9d5cf).convertSRGBToLinear(); R3.mat.roughness = 0.78; R3.sun.intensity = 1.15; R3.hemi.intensity = 0.2; R3.rim.intensity = 0.12;
+      R3.rim.color.set(0xdde6ff); R3.hemi.color.set(0xffffff); R3.hemi.groundColor.set(0x3a3d44);
+    } else {
+      R3.mat.map = grainTexture(WOODS[S.wood].color); R3.mat.color.set(0xffffff); R3.mat.roughness = 0.72; R3.sun.intensity = 1.35; R3.hemi.intensity = 0.32; R3.rim.intensity = 0.25;
+      R3.rim.color.set(0xffb98a); R3.hemi.color.set(0xfff3e4); R3.hemi.groundColor.set(0x2a1e16);
+    }
     R3.mat.needsUpdate = true;
     draw();
   }
@@ -339,7 +652,7 @@
     const { cam, tgt, th, ph, dist, sun, rim } = R3, L = Math.max(S.W, S.H) * 2;
     cam.position.set(tgt.x + dist * Math.sin(ph) * Math.cos(th), tgt.y + dist * Math.sin(ph) * Math.sin(th), tgt.z + dist * Math.cos(ph));
     cam.lookAt(tgt);
-    sun.position.set(tgt.x - L * 0.7, tgt.y + L * 0.9, tgt.z + L * 0.75);
+    sun.position.set(tgt.x - L * 0.75, tgt.y + L * 0.95, tgt.z + L * 0.42);   // low, raking light shows the relief like a shop light
     rim.position.set(tgt.x + L, tgt.y - L, tgt.z + L * 0.3);
     R3.r.render(R3.sc, cam);
   }
@@ -368,7 +681,7 @@
     R3.tgt.set(W / 2, H / 2, -c.stock / 2);
     const fit = Math.max(W / Math.min(1, R3.cam.aspect || 1), H) * 2.25;
     R3.minD = fit * 0.25; R3.maxD = fit * 3;
-    if (!keepView) { R3.dist = fit; R3.th = -Math.PI / 2.15; R3.ph = 0.6; }
+    if (!keepView) { R3.dist = fit * 1.02; R3.th = -Math.PI / 2 - 0.06; R3.ph = 0.34; }
     draw();
   }
 
@@ -421,6 +734,15 @@
     const tw = 320, th = Math.max(1, Math.round(tw * S.gH / S.gW));
     const p = $("cv-m-photo"); p.width = tw; p.height = th;
     const px = p.getContext("2d"); px.fillStyle = "#fff"; px.fillRect(0, 0, tw, th); px.drawImage(S.img, ...S.crop, 0, 0, tw, th);
+    if (S.mask) {
+      const im = px.getImageData(0, 0, tw, th);
+      for (let y = 0; y < th; y++) for (let X = 0; X < tw; X++) {
+        const i = Math.min(S.nx - 1, Math.round(X / (tw - 1) * (S.nx - 1))), j = S.ny - 1 - Math.min(S.ny - 1, Math.round(y / (th - 1) * (S.ny - 1)));
+        const m = S.mask[j * S.nx + i], o = (y * tw + X) * 4, chk = ((X >> 3) + (y >> 3)) & 1 ? 46 : 34;
+        for (let c = 0; c < 3; c++) im.data[o + c] = im.data[o + c] * m + chk * (1 - m);
+      }
+      px.putImageData(im, 0, 0);
+    }
     const d = $("cv-m-depth"); d.width = tw; d.height = th;
     const dx = d.getContext("2d"), im = dx.createImageData(tw, th);
     for (let y = 0; y < th; y++) for (let X = 0; X < tw; X++) {
@@ -438,17 +760,24 @@
     const c = cfg();
     try {
       if (c.src === "ai" && !S.session && S.model !== "failed") {
-        busy(S.model === "loading" ? `Downloading the AI depth model… ${S.modelPct}% (one time only)` : "Getting the AI ready…");
+        busy(S.model === "loading" ? `Downloading the AI depth model (one time only)… ${S.modelPct}%` : "Getting the AI ready…", 10 + S.modelPct * 0.4);
         await ensureModel();
         if (job !== S.job) return;
       }
-      busy("Shaping the relief…"); await sleep(20);
+      busy(S.img && S.Z ? "Updating your carving…" : "Getting started…", 8); await frame();
       const ok = await heightmap(c, job);
       if (!ok || job !== S.job) return;
+      busy("Building the 3D model…", 96); await frame();
       buildPreview(keepView);
       drawMinis();
+      const ci = el && el.querySelector('#cv-adj [data-k="cut"]');
+      if (ci && S.adj.cutAuto !== false) { ci.value = S.adj.cut; const o = el.querySelector('#cv-adj [data-o="cut"]'); if (o) o.textContent = Math.round(S.adj.cut * 100) + "%"; }
       updateSummary();
-      setStatus(c.src === "ai" && !S.usedAI ? "AI depth isn't available on this device, so the relief follows the photo's light and dark areas. We'll fine-tune it in the shop." : "");
+      const vn = $("cv-vnote");
+      if (vn) { vn.hidden = S.adj.src === "photo" || S.usedAI; vn.textContent = window.__SITE_DATA__ ? "Basic version: this preview can't reach the AI. The live website uses the AI for a sculpted relief." : "Basic version: the AI couldn't be reached. Check your connection and try again."; }
+      setStatus(S.adj.src !== "photo" && !S.usedAI && window.__SITE_DATA__ ? "Preview only: this preview can't reach the AI, so this is the basic light-and-dark version, not the real result. The live website uses the AI."
+        : S.adj.src !== "photo" && !S.usedAI ? "AI depth isn't available right now, so the relief follows the photo's light and dark areas. We'll fine-tune it in the shop."
+        : S.adj.src === "hd" && S.depthBy === "ai" ? "The HD AI was busy, so the AI on your device made this one. Try “HD AI” again in a minute for more detail." : "");
       $("cv-empty") && ($("cv-empty").hidden = true);
       $("cv-send") && ($("cv-send").disabled = false);
     } catch (err) {
@@ -463,7 +792,8 @@
     if (!file) return;
     if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) { setStatus("Please choose a photo (JPG or PNG).", true); return; }
     try {
-      busy("Opening your photo…");
+      if ($("cv-empty")) $("cv-empty").hidden = true;
+      busy("Opening your photo…", 3); await frame();
       const big = await Site.shrinkImage(file, 2000, 0.9);       // working copy
       const small = await Site.shrinkImage(file, 1600, 0.85);    // copy that gets emailed
       S.img = big.canvas; S.imgName = file.name; S.imgId++; S.aiCache = null; S.photoBlob = small.blob;
@@ -481,6 +811,7 @@
     if (!f.name.trim()) { $("cv-name").focus(); say("Please add your name.", true); return; }
     if (!/^\S+@\S+\.\S+$/.test(f.email)) { $("cv-email").focus(); say("Please check your email address.", true); return; }
     const btn = $("cv-send"); btn.disabled = true; btn.textContent = "Preparing files…";
+    busy("Preparing your carving to send…", 40, 90, 3); await frame();
     try {
       const c = cfg();
       const [preview, hm] = await Promise.all([snapshot(), heightPng()]);
@@ -505,7 +836,7 @@
           Size: `${inch(S.W)} wide × ${inch(S.H)} tall`,
           Wood: WOODS[S.wood].label, Style: STYLES[S.style].label, Shape: SHAPES[S.shape],
           "Relief depth": `${inch(c.depth)} deep, on a ${inch(c.stock)} board`,
-          "Depth from": S.usedAI ? "AI depth + photo detail" : "Photo brightness",
+          "Depth from": S.depthBy === "hd" ? "HD AI (Depth Anything V2 Large) + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo brightness",
           Notes: f.notes.trim(),
           "Files attached": files.map((x) => x.name).join(", "),
           "Settings (for PhotoCarve)": JSON.stringify(settings),
@@ -513,7 +844,7 @@
         files,
       });
     } catch (err) {
-      btn.disabled = false; btn.innerHTML = 'Send my carving design <span class="arr">→</span>';
+      btn.disabled = false; btn.innerHTML = 'Send my carving design <span class="arr">→</span>'; busy("");
       say(err.message, true);
     }
   }
@@ -527,7 +858,7 @@
       <div><span>Size</span><b>${inch(S.W)} × ${inch(S.H)}</b></div>
       <div><span>Wood</span><b>${esc(WOODS[S.wood].label)}</b></div>
       <div><span>Carved depth</span><b>${inch(c.depth)} on a ${inch(c.stock)} board</b></div>
-      <div><span>3D from</span><b>${S.Z ? (S.usedAI ? "AI depth + photo detail" : "Photo light & dark") : "—"}</b></div>`;
+      <div><span>3D from</span><b>${S.Z ? (S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
   }
   function paintControls() {
     if (!el) return;
@@ -547,14 +878,15 @@
     const fmt = (a, v) => a.fmt ? a.fmt(v) : (a.unit === "in" ? inch(v) : String(v));
     const extra = `
       ${c.src === "photo" ? `<div class="adj-group"><div class="adj-label">Raise</div><div class="chips">${chip("invert", "light", "Light areas", !c.invert)}${chip("invert", "dark", "Dark areas", !!c.invert)}</div></div>` : ""}
-      ${c.src === "ai" ? `<div class="adj-group"><div class="adj-label">Background</div><div class="chips">${chip("bg", "keep", "Keep it carved", c.bg !== "floor")}${chip("bg", "floor", "Drop to a flat floor", c.bg === "floor")}</div></div>` : ""}`;
+      <div class="adj-group"><div class="adj-label">Background</div><div class="chips">${chip("bg", "keep", "Keep background", c.bg !== "floor")}${chip("bg", "floor", "Remove background", c.bg === "floor")}</div></div>`;
     box.innerHTML = extra + ADJ.filter((a) => !a.show || a.show(c)).map((a) => `
-      <label class="range" title="${esc(a.hint || "")}"><span>${esc(a.label)}</span><output data-o="${a.k}">${fmt(a, S.adj[a.k])}</output>
+      <label class="range" title="${esc(a.hint || "")}"><span>${esc(typeof a.label === "function" ? a.label(c) : a.label)}</span><output data-o="${a.k}">${fmt(a, S.adj[a.k])}</output>
         <input type="range" data-k="${a.k}" min="${a.min}" max="${a.max}" step="${a.step}" value="${S.adj[a.k]}">
         ${a.hint ? `<small class="adj-hint">${esc(a.hint)}</small>` : ""}</label>`).join("");
     box.querySelectorAll('input[type="range"]').forEach((inp) => inp.addEventListener("input", () => {
       const a = ADJ.find((x) => x.k === inp.dataset.k), v = parseFloat(inp.value);
       S.adj[a.k] = v;
+      if (a.k === "cut") S.adj.cutAuto = false;
       if (a.k === "depth" && S.adj.stock < v + 0.25) { S.adj.stock = Math.ceil((v + 0.25) * 8) / 8; const s = box.querySelector('[data-k="stock"]'); if (s) { s.value = S.adj.stock; box.querySelector('[data-o="stock"]').textContent = inch(S.adj.stock); } }
       if (a.k === "stock" && v < S.adj.depth + 0.125) { S.adj.stock = Math.ceil((S.adj.depth + 0.125) * 8) / 8; inp.value = S.adj.stock; }
       box.querySelector(`[data-o="${a.k}"]`).textContent = fmt(a, S.adj[a.k]);
@@ -569,11 +901,13 @@
       <div class="carve-stage">
         <div class="viewer" id="cv-view">
           <div class="viewer-empty" id="cv-empty"${S.Z ? " hidden" : ""}><div><b>Your carving appears here in 3D</b>Upload a photo to start. Then drag to turn it around.</div></div>
-          <div class="viewer-busy" id="cv-busy" hidden><div style="text-align:center"><div class="spin"></div><span id="cv-busy-t"></span></div></div>
+          <div class="view-tabs"><button type="button" data-look="clay"${S.look === "clay" ? ' class="on"' : ""}>Clay</button><button type="button" data-look="wood"${S.look === "wood" ? ' class="on"' : ""}>Wood</button></div>
+          <div class="viewer-note" id="cv-vnote" hidden></div>
+          <div class="viewer-busy" id="cv-busy" hidden><div class="busy-box"><span id="cv-busy-t"></span><div class="pbar" id="cv-pbar"><i></i></div><div class="ppct" id="cv-ppct"></div></div></div>
           <div class="viewer-tools"><span class="pill">Drag to rotate · scroll or pinch to zoom</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
         </div>
         <div class="minis" id="cv-minis" style="grid-template-columns:1fr 1fr" hidden>
-          <figure><canvas id="cv-m-photo"></canvas>Your photo (cropped to size)</figure>
+          <figure><canvas id="cv-m-photo"></canvas>Your photo (background removed shows as dark squares)</figure>
           <figure><canvas id="cv-m-depth"></canvas>Depth map (white = high)</figure>
         </div>
       </div>
@@ -604,7 +938,8 @@
           <h3><i>5</i>Depth &amp; relief</h3>
           <div class="adj-group">
             <div class="adj-label">3D shape from</div>
-            <div class="chips">${chip("src", "ai", "AI depth (3D shape)", S.adj.src === "ai")}${chip("src", "photo", "Photo light & dark", S.adj.src === "photo")}</div>
+            <div class="chips">${chip("src", "hd", "HD AI (best detail)", S.adj.src === "hd")}${chip("src", "ai", "AI on this device", S.adj.src === "ai")}${chip("src", "photo", "Photo light & dark", S.adj.src === "photo")}</div>
+            <small class="adj-hint">HD AI sends your photo to a free AI service (Hugging Face) to read its depth. It can take up to a minute when it's busy.</small>
           </div>
           <div id="cv-adj"></div>
           <button type="button" class="btn ghost small" id="cv-reset-adj" style="margin-top:14px">Reset to ${esc(STYLES[S.style].label.toLowerCase())} settings</button>
@@ -649,11 +984,12 @@
     el.addEventListener("click", (e) => {
       const b = e.target.closest(".chip[data-g]"); if (!b) return;
       const g = b.dataset.g, k = b.dataset.k;
-      if (g === "wood") { S.wood = k; paintControls(); setWood(); return; }
+      if (g === "wood") { S.wood = k; S.look = "wood"; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x.dataset.look === "wood")); paintControls(); setWood(); return; }
       if (g === "style") { S.style = k; S.adj = { ...S.adj, ...styleAdj(k) }; $("cv-reset-adj").textContent = `Reset to ${STYLES[k].label.toLowerCase()} settings`; }
       if (g === "shape") S.shape = k;
+      if (g === "src" && k === "hd") S.hdFailed = false;
       if (g === "src") { if (k === "ai" && S.model === "failed") { setStatus("AI depth couldn't load on this device, so the photo's light and dark areas are used.", true); return; } S.adj.src = k; }
-      if (g === "bg") S.adj.bg = k;
+      if (g === "bg") { S.adj.bg = k; S.adj.cutAuto = true; }
       if (g === "invert") S.adj.invert = k === "dark";
       paintControls(); renderAdj(); rebuild(true);
     });
@@ -667,6 +1003,7 @@
     $("cv-h").addEventListener("change", () => sizeChange("h"));
     $("cv-lock").addEventListener("change", (e) => { S.lock = e.target.checked; if (S.lock) sizeChange("w"); });
     $("cv-reset").addEventListener("click", () => buildPreview(false));
+    el.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => { S.look = b.dataset.look; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x === b)); setWood(); }));
     for (const [id, key] of [["cv-name", "name"], ["cv-email", "email"], ["cv-phone", "phone"], ["cv-qty", "qty"], ["cv-notes", "notes"]]) $(id).addEventListener("input", (e) => { S.form[key] = e.target.value; });
     $("cv-send").addEventListener("click", send);
   }

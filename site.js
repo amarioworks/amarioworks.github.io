@@ -60,8 +60,15 @@
   function parseRoute() {
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
     if (parts[0] === "work" && parts[1]) return { view: parts[2] ? "item" : "category", cat: parts[1], item: parts[2] };
+    if (parts[0] === "work") return { view: "work" };
     if (parts[0] === "carving") return { view: "carving" };
-    if (parts[0] === "order" || parts[0] === "quote") return { view: "order", what: parts[1] || "" };
+    if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1] };
+    if (parts[0] === "tools") return { view: "tools" };
+    if (parts[0] === "order" || parts[0] === "quote") {
+      if (ORDER_ALIAS[parts[1]]) parts[1] = ORDER_ALIAS[parts[1]];
+      if (parts[1] && !ORDER_CATS.some((c) => c.k === parts[1])) return { view: "order", cat: "other", like: parts[1] };   // old links: #/order/Dining Tables
+      return { view: "order", cat: parts[1] || "", like: parts[2] || "" };
+    }
     if (parts[0] === "thanks") return { view: "thanks", what: parts[1] || "" };
     return { view: "home", anchor: parts[0] };
   }
@@ -87,15 +94,15 @@
 
   function categoryCard(c) {
     return `<a class="card" href="#/work/${enc(c.name)}" data-sort="categories" data-id="${esc(c.name)}">
-      <div class="card-img">${c.cover ? `<img src="${esc(Site.img(c.cover))}" alt="" loading="lazy">` : `<div class="card-empty">No photos yet</div>`}</div>
-      <div class="card-body"><h3>${esc(c.name)}</h3><span class="card-meta">${photoCount(c)} photos</span></div>
+      <div class="card-img">${c.cover ? `<img src="${esc(Site.img(c.cover))}" alt="" loading="lazy">` : `<div class="card-empty">Photos coming soon</div>`}</div>
+      <div class="card-body"><h3>${esc(c.name)}</h3><span class="card-meta">${photoCount(c) ? photoCount(c) + " photos" : ""}</span></div>
     </a>`;
   }
 
   function itemCard(c, i) {
     return `<a class="card" href="#/work/${enc(c.name)}/${enc(i.name)}" data-sort="items" data-id="${esc(i.name)}">
-      <div class="card-img">${i.cover ? `<img src="${esc(Site.img(i.cover))}" alt="" loading="lazy">` : `<div class="card-empty">No photos yet</div>`}</div>
-      <div class="card-body"><h3>${esc(i.name)}</h3><span class="card-meta">${i.photos.length} photos</span></div>
+      <div class="card-img">${i.cover ? `<img src="${esc(Site.img(i.cover))}" alt="" loading="lazy">` : `<div class="card-empty">Photos coming soon</div>`}</div>
+      <div class="card-body"><h3>${esc(i.name)}</h3><span class="card-meta">${i.photos.length ? i.photos.length + " photos" : ""}</span></div>
     </a>`;
   }
 
@@ -115,12 +122,14 @@
 
   const sections = {
     work: () => {
-      const cats = Site.gallery.categories.filter((c) => Site.edit || photoCount(c));
+      const all = Site.gallery.categories, any = all.some(photoCount);
+      const cats = all.filter((c) => Site.edit || photoCount(c) || !any);
       return `<div class="wrap reveal">
         <div class="section-head"><div><span class="kicker">Portfolio</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
         <div class="cards" data-sort-group="categories">${cats.map(categoryCard).join("")}</div>
         ${cats.length ? "" : `<div class="empty-state">${Site.edit ? "Add a category below, then open it to add photos." : "New photos coming soon."}</div>`}
         ${slot("categories")}
+        ${cats.length && !Site.edit ? `<p style="margin-top:28px"><a class="btn ghost" href="#/work">See all photos <span class="arr">→</span></a></p>` : ""}
       </div>`;
     },
     carving: () => `<div class="wrap reveal"><div class="promo">
@@ -197,13 +206,37 @@
         </figure>`).join("")}</div>
       ${item.photos.length ? "" : `<div class="empty-state">No photos here yet.</div>`}
       ${slot("item-tools")}
-      <div class="page-cta"><a class="btn" href="#/order/${enc(item.name)}">Order something like this <span class="arr">→</span></a></div>
+      <div class="page-cta"><a class="btn" href="#/order/${guessOrderCat(cat.name + " " + item.name)}/${enc(item.name)}">Order something like this <span class="arr">→</span></a></div>
       ${others.length ? `<div class="siblings"><h2>More ${esc(cat.name)}</h2><div class="cards">${others.map((i) => itemCard(cat, i).replace(/data-sort="items"/, "")).join("")}</div></div>` : ""}
     </div>`;
   }
 
-  /* ---------- order page ---------- */
-  const ORDER_TYPES = ["Custom furniture", "Cabinetry / built-ins", "Carving / sign", "Cutting board / handmade gift", "Repair / refinishing", "Something else"];
+  /* ---------- order page: pick a category, then a form made for it ---------- */
+  const ORDER_CATS = [
+    { k: "furniture", title: "Furniture, cabinetry & built-ins", text: "Tables, desks, benches, shelving, kitchens, vanities, closets and built-ins.", icon: "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z", link: "#/design/furniture", badge: "Get a drawing",
+      fields: [["What is it?", "select", ["Dining table", "Coffee table", "Desk", "Bed", "Bench", "Shelving / bookcase", "Dresser", "Kitchen cabinets", "Bathroom vanity", "Closet", "Built-in / media wall", "Other"]], ["Size", "text", "e.g. 84″ W × 40″ D × 30″ H, or wall length and ceiling height"], ["Wood or color", "text", "Walnut, white oak, painted white, not sure…"], ["Style", "select", ["Not sure yet", "Modern / flat panel", "Shaker", "Traditional / raised panel", "Rustic", "Open shelving"]], ["Finish", "select", ["Not sure yet", "Natural oil / clear", "Stained", "Painted"]]] },
+    { k: "carving", title: "Carving from a photo", text: "Portraits, pets, places and logos. Design it in 3D first.", icon: "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01", link: "#/carving" },
+    { k: "sign", title: "Signs & engraving", text: "Business signs, house numbers, names, plaques and engraved gifts.", icon: "M3 7h18v9H3zM12 16v5M8 11h8", design: "#/design/sign",
+      fields: [["Text to carve", "text", "Exactly as it should read"], ["Size", "text", "e.g. 24″ × 8″"], ["Where will it hang?", "select", ["Indoors", "Outdoors"]], ["Wood", "text", "Not sure is fine"]] },
+    { k: "handmade", title: "Cutting boards & gifts", text: "Cutting boards, serving trays, boxes and personalized gifts.", icon: "M5 6h11a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2H5zM19 10h2", design: "#/design/board",
+      fields: [["Item", "select", ["Cutting board", "End-grain butcher block", "Serving tray / charcuterie board", "Box", "Other gift"]], ["Quantity", "number", "1"], ["Personalization", "text", "Names, initials, a date… (optional)"], ["Wood", "text", "Walnut, maple, cherry, mix…"]] },
+    { k: "repair", title: "Repair & refinishing", text: "Fix, restore or refinish furniture you already own.", icon: "M14 6l4 4-9 9H5v-4zM13 7l4 4",
+      fields: [["What needs work?", "text", "Broken leg, water marks, new finish…"], ["Piece & size", "text", "e.g. oak dining chair"]] },
+    { k: "other", title: "Something else", text: "Have an idea that doesn't fit a box? Tell us about it.", icon: "M12 5v14M5 12h14",
+      fields: [["Dimensions", "text", "Approximate is fine"], ["Wood", "text", "Not sure is fine"]] },
+  ];
+  const ORDER_ALIAS = { cabinetry: "furniture" };
+  function guessOrderCat(name) {
+    const n = name.toLowerCase();
+    if (/cabinet|kitchen|vanit|built|closet/.test(n)) return "furniture";
+    if (/carv|portrait|relief/.test(n)) return "carving";
+    if (/sign|engrav|plaque/.test(n)) return "sign";
+    if (/board|tray|gift|handmade|box/.test(n)) return "handmade";
+    if (/repair|refinish|restor/.test(n)) return "repair";
+    if (/table|desk|bed|bench|shelf|furniture|chair|dresser/.test(n)) return "furniture";
+    return "other";
+  }
+  const icon = (d) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   function contactLines() {
     const s = Site.content.site;
     return `<div class="contact-lines">
@@ -212,37 +245,64 @@
       ${s.area ? `<span class="muted">${esc(s.area)}</span>` : ""}
     </div>`;
   }
+  function orderIntro() {
+    return `<span class="kicker">Order</span>
+      <h1 data-edit="orderPage.title">${esc(Site.content.orderPage.title)}</h1>
+      ${t("orderPage.text", "p")}`;
+  }
   function orderPage(r) {
-    const types = [...new Set([...ORDER_TYPES.slice(0, -1), ...Site.gallery.categories.flatMap((c) => c.items.filter((i) => i.photos.length).map((i) => i.name)), ORDER_TYPES.at(-1)])];
-    const pre = r.what && !types.includes(r.what) ? [r.what, ...types] : types;
+    const cat = ORDER_CATS.find((c) => c.k === (ORDER_ALIAS[r.cat] || r.cat));
+    if (!cat) {
+      return `<div class="page wrap fade-in">
+        <div class="order-head">${orderIntro()}</div>
+        <h2 class="order-q">What would you like made?</h2>
+        <div class="order-cats">${ORDER_CATS.map((c) => c.design ? `
+          <div class="order-cat hot">
+            <span class="oc-icon">${icon(c.icon)}</span>
+            <span class="oc-title">${esc(c.title)} <em>Design it</em></span>
+            <span class="oc-text">${esc(c.text)}</span>
+            <span class="oc-links"><a class="btn small" href="${c.design}">${c.designLabel || "Design it in 3D →"}</a><a class="oc-alt" href="#/order/${c.k}">or just describe it</a></span>
+          </div>` : `
+          <a class="order-cat${c.link ? " hot" : ""}" href="${c.link || "#/order/" + c.k}">
+            <span class="oc-icon">${icon(c.icon)}</span>
+            <span class="oc-title">${esc(c.title)}${c.link ? ` <em>${c.badge || "3D preview"}</em>` : ""}</span>
+            <span class="oc-text">${esc(c.text)}</span>
+            <span class="oc-go">${c.badge ? "Request a drawing" : c.link ? "Open the designer" : "Start"} →</span>
+          </a>`).join("")}</div>
+        <div class="order-contact">${contactLines()}</div>
+      </div>`;
+    }
+    const field = ([label, type, opt]) => type === "select"
+      ? `<label>${esc(label)}<select name="${esc(label)}">${opt.map((o) => `<option>${esc(o)}</option>`).join("")}</select></label>`
+      : `<label>${esc(label)}<input name="${esc(label)}" type="${type}" ${type === "number" ? `min="1" value="${esc(opt)}"` : `placeholder="${esc(opt)}"`}></label>`;
     return `<div class="page wrap fade-in"><div class="split">
       <div class="intro">
-        <span class="kicker">Order</span>
-        <h1 data-edit="orderPage.title">${esc(Site.content.orderPage.title)}</h1>
-        ${t("orderPage.text", "p")}
+        <nav class="crumbs"><a href="#/order">Start an order</a><span>/</span><span>${esc(cat.title)}</span></nav>
+        <h1>${esc(cat.title)}</h1>
+        <p>${esc(cat.text)} Add photos, sketches or inspiration pictures so we know exactly what you have in mind.</p>
         ${contactLines()}
         <div class="next-steps">
           <div><b>1</b><span>We read your request and look at your photos.</span></div>
           <div><b>2</b><span>We reply with questions, drawings or a price.</span></div>
           <div><b>3</b><span>Once you approve, we build it in our shop.</span></div>
         </div>
-        <p style="margin-top:28px"><a class="btn ghost small" href="#/carving">Want a carving from a photo? Try the designer →</a></p>
+        <p style="margin-top:28px"><a class="btn ghost small" href="#/order">← Choose a different category</a></p>
       </div>
       <form class="form" id="order-form" novalidate>
-        <label class="full">What would you like made? <span class="req">*</span><select name="Project type" required>
-          ${pre.map((x) => `<option${x === r.what ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+        <input type="hidden" name="Project type" value="${esc(cat.title)}">
+        ${r.like ? `<input type="hidden" name="Similar to" value="${esc(r.like)}"><div class="full like-note">Similar to <b>${esc(r.like)}</b> from our work</div>` : ""}
         <label>Name <span class="req">*</span><input name="Name" required autocomplete="name"></label>
         <label>Phone<input name="Phone" type="tel" autocomplete="tel"></label>
         <label>Email <span class="req">*</span><input name="email" type="email" required autocomplete="email"></label>
         <label>Town / city<input name="Location" autocomplete="address-level2"></label>
-        <label>Size / dimensions<input name="Dimensions" placeholder="e.g. 84″ W × 40″ D × 30″ H"></label>
-        <label>Wood preference<input name="Wood" placeholder="Walnut, white oak, not sure…"></label>
+        ${cat.fields.map(field).join("")}
         <label>Budget<select name="Budget"><option>Not sure yet</option><option>Under $500</option><option>$500 – $2,000</option><option>$2,000 – $5,000</option><option>$5,000 – $15,000</option><option>$15,000+</option></select></label>
         <label>When do you need it?<input name="Timeline" placeholder="No rush / by a certain date"></label>
-        <label class="full">Tell us about it <span class="req">*</span><textarea name="Details" required placeholder="What it's for, where it will go, style, finish, anything that matters to you…"></textarea></label>
+        <label class="full">Tell us about it <span class="req">*</span><textarea name="Details" required placeholder="What it's for, where it will go, style, anything that matters to you…"></textarea></label>
         <div class="full">
-          <div class="fld" style="margin-bottom:8px">Photos, sketches or inspiration (optional)</div>
+          <div class="fld" style="margin-bottom:8px">Photos, sketches or inspiration${cat.k === "repair" ? " (please add a few of the piece)" : " (optional)"}</div>
           <div class="drop" id="order-drop" role="button" tabindex="0"><b>Add pictures</b>: tap to choose, or drag them here<small>Up to 6 images. We'll shrink big phone photos automatically.</small></div>
+          <div class="pbar order-pbar" id="order-pbar" hidden><i></i></div>
           <div class="thumbs" id="order-thumbs"></div>
         </div>
         <input class="hp" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
@@ -252,11 +312,108 @@
     </div></div>`;
   }
 
+  /* ---------- work page: every photo, filtered by category ---------- */
+  let workFilter = "All";
+  function workPhotos() {
+    const out = [];
+    for (const c of Site.gallery.categories) for (const i of c.items) for (const p of i.photos) out.push({ ...p, cat: c.name, item: i.name, catKey: c.name, itemName: i.name });
+    return out;
+  }
+  function workPage() {
+    const anyPhotos = Site.gallery.categories.some(photoCount);
+    const cats = Site.gallery.categories.filter((c) => photoCount(c) || !anyPhotos);
+    if (workFilter !== "All" && !cats.some((c) => c.name === workFilter)) workFilter = "All";
+    const list = workPhotos().filter((p) => workFilter === "All" || p.cat === workFilter);
+    return `<div class="page wrap fade-in">
+      <span class="kicker">Portfolio</span>
+      <h1 data-edit="work.title">${esc(Site.content.work.title)}</h1>
+      ${t("work.text", "p", "desc")}
+      <div class="chips work-filter" role="tablist">${["All", ...cats.map((c) => c.name)].map((n) => `<button type="button" class="chip${n === workFilter ? " on" : ""}" data-wf="${esc(n)}">${esc(n)} <span class="cnt">${n === "All" ? workPhotos().length : photoCount(Site.findCategory(n))}</span></button>`).join("")}</div>
+      ${list.length ? `<div class="photos work-grid">${list.map((p, n) => `
+        <figure class="photo" data-wn="${n}">
+          <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(p.item)}" loading="lazy">
+          <figcaption><span>${esc(p.cat === p.item ? p.cat : p.item)}</span><a href="#/work/${enc(p.cat)}${p.cat === p.item ? "" : "/" + enc(p.item)}">${esc(p.cat)} →</a></figcaption>
+        </figure>`).join("")}</div>` : `<div class="cards">${cats.filter((c) => workFilter === "All" || c.name === workFilter).map(categoryCard).join("")}</div><div class="empty-state" style="margin-top:18px">${Site.edit ? "Add photos from the home page: open a category in the Our Work section." : "Photos of finished work are coming soon."}</div>`}
+      <div class="page-cta"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/carving">Design a carving</a></div>
+    </div>`;
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-wf]");
+    if (!b || Site.route.view !== "work") return;
+    workFilter = b.dataset.wf; Site.render();
+  });
+
+
+  /* ---------- tools page: the designers plus a few handy shop calculators ---------- */
+  const TOOL_LINKS = [
+    ["#/carving", "Photo carving designer", "Turn a photo into a 3D carving preview.", "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01"],
+    ["#/design/sign", "Sign designer", "Text, lettering, shape and wood for a carved sign.", "M3 7h18v9H3zM12 16v5M8 11h8"],
+    ["#/design/board", "Cutting board designer", "Size, woods, pattern and engraving.", "M5 6h11a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2H5zM19 10h2"],
+    ["#/design/furniture", "Furniture & cabinetry drawing request", "Send a description and pictures, get a drawing back to approve.", "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z"],
+  ];
+  const WOOD_GUIDE = [
+    ["Walnut", "#6b4630", "Deep chocolate brown", "1,010", "Statement tables, desks, carvings"],
+    ["Cherry", "#a1603b", "Warm red-brown that darkens with age", "950", "Furniture, boxes, carvings"],
+    ["White oak", "#c6a275", "Light tan with strong grain", "1,350", "Tables, cabinets, outdoor signs"],
+    ["Hard maple", "#e2c9a2", "Pale cream, very smooth", "1,450", "Cutting boards, worktops, drawers"],
+    ["Ash", "#d8c3a0", "Light with bold, open grain", "1,320", "Chairs, benches, painted or stained work"],
+  ];
+  function toolsPage() {
+    return `<div class="page wrap fade-in">
+      <span class="kicker">Tools</span>
+      <h1>Design and planning tools</h1>
+      <p class="desc">Design a piece in 3D, or use the quick calculators to plan a project before you order.</p>
+      <h2 class="order-q">Design in 3D</h2>
+      <div class="order-cats">${TOOL_LINKS.map(([href, title, text, ic]) => `<a class="order-cat hot" href="${href}"><span class="oc-icon">${icon(ic)}</span><span class="oc-title">${esc(title)}</span><span class="oc-text">${esc(text)}</span></a>`).join("")}</div>
+      <h2 class="order-q" style="margin-top:44px">Quick calculators</h2>
+      <div class="tools-grid">
+        <section class="tool-card" id="tool-table">
+          <h3>What size table do I need?</h3>
+          <div class="row2"><label class="fld">People to seat<input id="tt-seats" type="number" min="2" max="16" step="1" value="6"></label>
+          <label class="fld">Shape<select id="tt-shape"><option value="rect">Rectangle</option><option value="round">Round</option></select></label></div>
+          <div class="summary" id="tt-out"></div>
+          <p class="tool-note">Based on about 24″ of table edge per person and 36″ of walking room around the table.</p>
+          <a class="oc-alt" href="#/design/furniture">Build this table in 3D →</a>
+        </section>
+        <section class="tool-card" id="tool-bf">
+          <h3>Board foot calculator</h3>
+          <div class="row3"><label class="fld">Thickness (in)<input id="bf-t" type="number" min="0.25" step="0.25" value="1"></label><label class="fld">Width (in)<input id="bf-w" type="number" min="1" step="0.5" value="8"></label><label class="fld">Length (ft)<input id="bf-l" type="number" min="1" step="0.5" value="8"></label></div>
+          <div class="row3"><label class="fld">Boards<input id="bf-n" type="number" min="1" step="1" value="4"></label><label class="fld">Extra for waste (%)<input id="bf-x" type="number" min="0" max="100" step="5" value="15"></label><label class="fld">Price per bd ft ($)<input id="bf-p" type="number" min="0" step="0.25" placeholder="optional"></label></div>
+          <div class="summary" id="bf-out"></div>
+          <p class="tool-note">One board foot is a piece 1″ thick, 12″ wide and 12″ long.</p>
+        </section>
+        <section class="tool-card wide" id="tool-wood">
+          <h3>Which wood should I pick?</h3>
+          <div class="wood-table">${WOOD_GUIDE.map(([n, c, look, janka, use]) => `<div class="wood-row"><span class="wood-chip" style="background:${c}"></span><b>${n}</b><span>${look}</span><span class="wood-hard"><i style="width:${Math.round(parseInt(janka.replace(",", "")) / 1450 * 100)}%"></i><em>${janka}</em></span><span>${use}</span></div>`).join("")}</div>
+          <p class="tool-note">The bar shows hardness (Janka, in pounds-force). Higher means it resists dents better. Every board is different, so colors vary.</p>
+        </section>
+      </div>
+      <div class="page-cta"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a></div>
+    </div>`;
+  }
+  function wireTools() {
+    const $ = (id) => document.getElementById(id), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
+    const ft = (inches) => { const f = Math.floor(inches / 12), i = Math.round(inches - f * 12); return i === 12 ? `${f + 1}′` : i ? `${f}′ ${i}″` : `${f}′`; };
+    const table = () => {
+      const n = Math.min(16, Math.max(2, parseInt($("tt-seats").value) || 2)), round = $("tt-shape").value === "round";
+      if (round) { const d = Math.max(36, Math.ceil(n * 24 / Math.PI / 6) * 6); $("tt-out").innerHTML = row("Table", `about ${d}″ across`) + row("Room needed", `at least ${ft(d + 72)} × ${ft(d + 72)}`) + (n > 8 ? row("Tip", "Over 8 people, a rectangle usually fits a room better") : ""); }
+      else { const sides = Math.ceil((n - 2) / 2), L = Math.max(36, sides * 24), W = n <= 4 ? 36 : n <= 8 ? 40 : 44; $("tt-out").innerHTML = row("Table", `about ${L}″ long × ${W}″ wide`) + row("Seating", `${sides} on each side, 1 at each end`) + row("Room needed", `at least ${ft(L + 72)} × ${ft(W + 72)}`); }
+    };
+    const bf = () => {
+      const v = (id) => parseFloat($(id).value) || 0, each = v("bf-t") * v("bf-w") * v("bf-l") / 12, total = each * Math.max(1, v("bf-n")), buy = total * (1 + v("bf-x") / 100), p = v("bf-p");
+      $("bf-out").innerHTML = row("Each board", each.toFixed(2) + " bd ft") + row("All boards", total.toFixed(1) + " bd ft") + row("To buy, with extra", buy.toFixed(1) + " bd ft") + (p ? row("Lumber cost", "$" + (buy * p).toFixed(2)) : "");
+    };
+    if (!$("tt-seats")) return;
+    for (const id of ["tt-seats", "tt-shape"]) $(id).addEventListener("input", table);
+    for (const id of ["bf-t", "bf-w", "bf-l", "bf-n", "bf-x", "bf-p"]) $(id).addEventListener("input", bf);
+    table(); bf();
+  }
+
   function thanksPage(r) {
     return `<div class="wrap thanks fade-in">
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
-      <p>${r.what === "carving" ? "Your carving design is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
+      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
       <div class="hero-actions" style="justify-content:center"><a class="btn" href="#/work">See our work</a><a class="btn ghost" href="#/">Back to home</a></div>
     </div>`;
   }
@@ -269,6 +426,41 @@
       ${t("carvePage.text", "p", "desc")}
       <div id="carve-app"><div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div></div>
     </div>`;
+  }
+
+  const DESIGN_PAGES = {
+    sign: { kicker: "Design your sign", title: "Sign & engraving designer", text: "Type your text, pick the lettering, size, wood and carving style, and see your sign in 3D. Add a logo if you have one. When it looks right, send it to us for a price." },
+    furniture: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
+    cabinet: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
+    board: { kicker: "Design your board", title: "Cutting board designer", text: "Pick the size, shape and woods, add a juice groove or an engraving, and see your board in 3D. When it looks right, send it to us for a price." },
+  };
+  function designPage(r) {
+    const d = DESIGN_PAGES[r.kind];
+    return `<div class="page wrap fade-in">
+      <nav class="crumbs"><a href="#/order">Start an order</a><span>/</span><span>${esc(d.title)}</span></nav>
+      <span class="kicker">${esc(d.kicker)}</span>
+      <h1>${esc(d.title)}</h1>
+      <p class="desc">${esc(d.text)}</p>
+      <div id="design-app" data-kind="${r.kind}"><div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div></div>
+    </div>`;
+  }
+  let designLoading = null, conceptLoading = null;
+  async function mountDesigner(kind) {
+    const el = document.getElementById("design-app");
+    if (!el) return;
+    try {
+      if (DESIGN_PAGES[kind].concept) {
+        conceptLoading ||= loadScript("concept.js");
+        await conceptLoading;
+        if (document.getElementById("design-app") === el) window.Concept.mount(el, kind);
+        return;
+      }
+      designLoading ||= loadScript("designers.js");
+      await designLoading;
+      if (document.getElementById("design-app") === el) window.Designers.mount(el, kind);
+    } catch (err) {
+      el.innerHTML = `<div class="empty-state">The designer couldn't load (${esc(err.message)}). Please refresh the page.</div>`;
+    }
   }
 
   function notFound() {
@@ -332,14 +524,21 @@
     };
     const addFiles = async (list) => {
       const files = [...list].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name));
-      for (const f of files) {
+      const bar = form.querySelector("#order-pbar"), label = drop.innerHTML;
+      if (files.length) bar.hidden = false;
+      for (const [i, f] of files.entries()) {
         if (pics.length >= 6) { showNote("Up to 6 pictures. Remove one to add another."); break; }
+        drop.innerHTML = `<b>Adding picture ${i + 1} of ${files.length}…</b>`;
+        bar.firstElementChild.style.width = Math.round(i / files.length * 100 + 8) + "%";
         try {
           const { blob } = await Site.shrinkImage(f);
           pics.push({ blob, name: `reference-${pics.length + 1}.jpg`, url: URL.createObjectURL(blob) });
         } catch (err) { showNote(err.message || `Couldn't read ${f.name}`, true); }
+        bar.firstElementChild.style.width = Math.round((i + 1) / files.length * 100) + "%";
+        drawThumbs();
       }
-      drawThumbs();
+      drop.innerHTML = label;
+      setTimeout(() => { bar.hidden = true; bar.firstElementChild.style.width = "0"; }, 400);
     };
     const pick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.multiple = true; i.onchange = () => addFiles(i.files); i.click(); };
     drop.addEventListener("click", pick);
@@ -362,24 +561,40 @@
       fields["Pictures attached"] = String(pics.length);
       const btn = form.querySelector('button[type="submit"]');
       try {
-        btn.disabled = true; btn.textContent = "Sending…";
+        btn.disabled = true; btn.textContent = "Sending…"; Site.loading(true);
         Site.sendOrder({
           subject: `New order request: ${fields["Project type"]} from ${fields.Name}`,
           fields, files: pics.map((p) => ({ blob: p.blob, name: p.name })),
         });
       } catch (err) {
-        btn.disabled = false; btn.innerHTML = 'Send request <span class="arr">→</span>';
+        btn.disabled = false; btn.innerHTML = 'Send request <span class="arr">→</span>'; Site.loading(false);
         showNote(err.message, true);
       }
     });
   }
+
+  let navCount = 0;   // pages visited since the site opened, so Back never leaves the site
+  window.addEventListener("hashchange", () => { navCount = Math.max(0, navCount + 1); });
+  document.addEventListener("click", (e) => { if (e.target.closest("#nav-back")) { if (navCount > 0) { navCount -= 2; history.back(); } else location.hash = "#/"; } });
+
+  /* ---------- thin loading bar across the top of the page ---------- */
+  let loadCount = 0;
+  Site.loading = (on) => {
+    loadCount = Math.max(0, loadCount + (on ? 1 : -1));
+    const b = document.getElementById("page-progress"); if (b) b.hidden = loadCount === 0;
+  };
+
+  Site.loadScript = (src) => loadScript(src);
 
   /* ---------- carving designer loader ---------- */
   let carveLoading = null;
   function loadScript(src) {
     return new Promise((ok, fail) => {
       if ([...document.scripts].some((s) => s.src.endsWith(src))) return ok();
-      const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => fail(new Error("Couldn't load " + src));
+      Site.loading(true);
+      const s = document.createElement("script"); s.src = src;
+      s.onload = () => { Site.loading(false); ok(); };
+      s.onerror = () => { Site.loading(false); fail(new Error("Couldn't load " + src)); };
       document.body.appendChild(s);
     });
   }
@@ -404,22 +619,30 @@
     if (r.view === "home") html = home();
     else if (r.view === "order") html = orderPage(r);
     else if (r.view === "carving") html = carvingPage();
+    else if (r.view === "work") html = workPage();
+    else if (r.view === "design") html = designPage(r);
     else if (r.view === "thanks") html = thanksPage(r);
+    else if (r.view === "tools") html = toolsPage();
     else {
       const cat = Site.findCategory(r.cat);
       const item = r.view === "item" && Site.findItem(cat, r.item);
       html = !cat ? notFound() : r.view === "item" ? (item ? itemPage(cat, item) : notFound()) : categoryPage(cat);
     }
     if (window.Carve && r.view !== "carving") window.Carve.unmount();
+    if (window.Designers) window.Designers.unmount();
+    if (window.Concept) window.Concept.unmount();
     app.innerHTML = html;
+    const hn = document.getElementById("hdr-nav"); if (hn) hn.hidden = r.view === "home";
     bindGlobals();
     wireOrderForm();
     if (r.view === "carving") mountCarving();
+    if (r.view === "design") mountDesigner(r.kind);
+    if (r.view === "tools") wireTools();
     document.querySelectorAll(".nav a").forEach((a) => {
       const h = a.getAttribute("href").replace(/^#\/?/, "");
-      a.classList.toggle("on", !!h && ((h === "work" && (r.view === "category" || r.view === "item" || r.anchor === "work")) || h === r.view || h === r.anchor));
+      a.classList.toggle("on", !!h && ((h === "work" && (r.view === "category" || r.view === "item")) || h === r.view || h === r.anchor));
     });
-    document.title = r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Start an order · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
+    document.title = r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Start an order · ${Site.content.site.name}` : r.view === "work" ? `Our work · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
     const viewKey = r.view + (r.cat || "") + (r.item || "");
     if (r.view === "home" && r.anchor) document.getElementById(r.anchor)?.scrollIntoView();
     else if (viewKey !== lastView) window.scrollTo(0, 0);
@@ -482,10 +705,14 @@
   }
   document.addEventListener("click", (e) => {
     const fig = e.target.closest(".photo");
-    if (!fig || Site.edit || Site.route.view !== "item") return;
-    const item = Site.findItem(Site.findCategory(Site.route.cat), Site.route.item);
-    lbList = item.photos; lb.hidden = false; document.body.style.overflow = "hidden";
-    showLb(+fig.dataset.n);
+    if (!fig || Site.edit || e.target.closest("a")) return;
+    if (Site.route.view === "item") {
+      const item = Site.findItem(Site.findCategory(Site.route.cat), Site.route.item);
+      lbList = item.photos; showLb(+fig.dataset.n);
+    } else if (Site.route.view === "work") {
+      lbList = workPhotos().filter((p) => workFilter === "All" || p.cat === workFilter); showLb(+fig.dataset.wn);
+    } else return;
+    lb.hidden = false; document.body.style.overflow = "hidden";
   });
   const closeLb = () => { lb.hidden = true; document.body.style.overflow = ""; };
   lb.querySelector(".lb-close").onclick = closeLb;
@@ -528,6 +755,7 @@
     return res.json();
   }
   async function start() {
+    Site.loading(true);
     if (window.__SITE_DATA__) {
       Site.content = window.__SITE_DATA__.content;
       Site.gallery = window.__SITE_DATA__.gallery;
@@ -548,6 +776,7 @@
     }
     window.addEventListener("hashchange", Site.render);
     Site.render();
+    Site.loading(false);
   }
   start().catch((err) => {
     console.error(err);

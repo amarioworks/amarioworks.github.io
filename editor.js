@@ -401,6 +401,44 @@
     markDirty(); Site.render();
   }
 
+  // move a photo into another category/type (it is re-saved there and removed from here on Save & publish)
+  async function movePhoto(item, file) {
+    const targets = [];
+    for (const c of Site.gallery.categories) for (const i of c.items) if (i !== item && !i.key.endsWith("/*")) targets.push(i);
+    if (!targets.length) { toast("First make a category and a type for it on the home page (Our Work section)."); return; }
+    const target = await new Promise((done) => {
+      const m = h(`<div class="ed-modal"><div class="ed-panel" role="dialog" aria-label="Move photo">
+        <h2>Move this photo to…</h2>
+        <div class="ed-move-list">${targets.map((i, n) => `<button class="ed-btn" data-n="${n}">${esc(i.key.split("/")[0])} › ${esc(i.name)}</button>`).join("")}</div>
+        <div class="row"><button class="ed-btn" data-n="-1">Cancel</button></div></div></div>`);
+      m.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-n]");
+        if (!b && e.target !== m) return;
+        m.remove(); done(b && +b.dataset.n >= 0 ? targets[+b.dataset.n] : null);
+      });
+      document.body.appendChild(m);
+    });
+    if (!target) return;
+    const i0 = item.photos.findIndex((p) => p.file === file), p = item.photos[i0];
+    if (!p) return;
+    toast("Moving photo…", 1500);
+    try {
+      let blob = p.pending ? state.uploads.get(p.path) : null;
+      if (!blob) { const res = await fetch(Site.img(p.src)); if (!res.ok) throw new Error("Couldn't read that photo."); blob = await res.blob(); }
+      const { blob: small, w, h: hh } = await shrinkImage(new File([blob], p.file, { type: blob.type || "image/jpeg" }));
+      const name = uniqueName(target, p.file), path = `${target.folder}/${name}`;
+      if (p.pending) state.uploads.delete(p.path); else state.deletes.add(p.path);
+      state.uploads.set(path, small); state.deletes.delete(path);
+      Site.pendingImages[path] = URL.createObjectURL(small);
+      item.photos.splice(i0, 1);
+      if (item.coverFile === file) item.coverFile = item.photos[0]?.file || null;
+      target.photos.push({ file: name, path, src: path, thumb: path, w, h: hh, pending: true });
+      if (!target.coverFile) target.coverFile = name;
+      refreshCovers(); markDirty(); Site.render();
+      toast(`Moved to ${target.name}. Press Save & publish when you're done.`, 4500);
+    } catch (err) { toast(err.message || "Couldn't move that photo."); }
+  }
+
   function refreshCovers() {
     for (const cat of Site.gallery.categories) {
       for (const item of cat.items) {
@@ -703,11 +741,13 @@
       const file = fig.dataset.id;
       fig.appendChild(h(`<div class="ed-chip tl"><button class="ed-handle" aria-label="Drag to reorder">⠿</button></div>`));
       const tools = h(`<div class="ed-chip tr">
-        <button data-a="cover" class="${file === item.coverFile ? "on" : ""}" aria-label="Use as thumbnail">★</button>
-        <button data-a="del" aria-label="Delete photo">🗑</button></div>`);
+        <button data-a="cover" class="${file === item.coverFile ? "on" : ""}" aria-label="Use as thumbnail" title="Use as thumbnail">★</button>
+        <button data-a="move" aria-label="Move to another category" title="Move to another category">⇄</button>
+        <button data-a="del" aria-label="Delete photo" title="Delete photo">🗑</button></div>`);
       tools.addEventListener("click", async (e) => {
         const a = e.target.closest("[data-a]")?.dataset.a;
         if (a === "cover") { item.coverFile = file; refreshCovers(); markDirty(); Site.render(); }
+        if (a === "move") movePhoto(item, file);
         if (a === "del" && (await ask("Delete this photo?", { ok: "Delete", danger: true }))) deletePhoto(item, file);
       });
       fig.appendChild(tools);

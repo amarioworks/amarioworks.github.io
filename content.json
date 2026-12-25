@@ -64,26 +64,30 @@
   },
   "order": {
     "": [
-      "Handmade",
-      "Custom Furniture",
-      "Cabinetry"
+      "Furniture & Cabinetry",
+      "Carvings & Signs",
+      "Handmade"
+    ],
+    "Furniture & Cabinetry": [
+      "Dining Tables",
+      "Coffee Tables",
+      "Desks & Shelving",
+      "Kitchens",
+      "Built-ins",
+      "Vanities"
+    ],
+    "Carvings & Signs": [
+      "Carvings",
+      "Signs"
     ],
     "Handmade": [
       "Cutting Boards",
       "Serving Trays"
-    ],
-    "Custom Furniture": [
-      "Coffee Tables",
-      "Dining Tables"
-    ],
-    "Cabinetry": [
-      "Kitchens",
-      "Built-ins"
     ]
   },
   "covers": {},
   "descriptions": {
     "Handmade/Cutting Boards": "End-grain and edge-grain boards in walnut, maple and cherry. Finished with food-safe oil and wax.",
-    "Custom Furniture/Dining Tables": "Solid hardwood tables built to seat your family for generations. Every top is hand-selected and flattened in the shop."
+    "Furniture & Cabinetry/Dining Tables": "Solid hardwood tables built to seat your family for generations. Every top is hand-selected and flattened in the shop."
   }
 }

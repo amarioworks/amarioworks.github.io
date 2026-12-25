@@ -16,13 +16,18 @@
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
+  <div id="page-progress" hidden><i></i></div>
   <header class="topbar">
     <div class="wrap topbar-inner">
       <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true"></span><span data-bind="site.name"></span></a>
+      <div class="hdr-nav" id="hdr-nav" hidden>
+        <button type="button" class="pn-btn" id="nav-back" aria-label="Back"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>Back</span></button>
+        <a class="pn-btn" href="#/" aria-label="Home"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7M6 10v9h12v-9"/></svg><span>Home</span></a>
+      </div>
       <button class="menu-btn" aria-label="Menu" aria-expanded="false"><span></span><span></span></button>
       <nav class="nav">
         <a href="#/work">Work</a>
-        <a href="#/carving">Carving designer</a>
+        <a href="#/tools">Tools</a>
         <a href="#/about">About</a>
         <a href="#/process">Process</a>
         <a class="nav-cta" href="#/order">Start an order</a>
@@ -41,6 +46,10 @@
       <div class="footer-links">
         <a href="#/work">Our work</a>
         <a href="#/carving">Carving designer</a>
+        <a href="#/design/sign">Sign designer</a>
+        <a href="#/design/board">Cutting board designer</a>
+        <a href="#/design/furniture">Furniture &amp; cabinetry: request a drawing</a>
+        <a href="#/tools">All tools</a>
         <a href="#/order">Start an order</a>
       </div>
       <div class="footer-contact">
