@@ -24,7 +24,27 @@
     mahogany: { label: "Mahogany", color: "#8a4a30" },
     pine:     { label: "Pine", color: "#dbb47d" },
   };
-  const DEPTHS = { subtle: { label: "Subtle", depth: 0.15, stock: 0.75 }, medium: { label: "Medium", depth: 0.3, stock: 0.75 }, deep: { label: "Deep", depth: 0.5, stock: 1.0 } };
+  /* relief adjustments, like the sliders in Aspire or a relief maker. "show" decides when a control makes sense. */
+  const ADJ = [
+    { k: "depth",  label: "Carving depth", min: 0.05, max: 1.25, step: 0.01, unit: "in", hint: "How deep the highest and lowest points are apart." },
+    { k: "stock",  label: "Board thickness", min: 0.5, max: 2.5, step: 0.125, unit: "in" },
+    { k: "curve",  label: "Depth contrast", min: 0.5, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) + "×", hint: "Higher pushes the front of the subject further out." },
+    { k: "flat",   label: "Flatten big shapes", min: 0, max: 0.9, step: 0.05, fmt: pct, hint: "Squeezes large forms so faces and fine detail read better (bas-relief)." },
+    { k: "detail", label: "Surface detail", min: 0, max: 1.5, step: 0.05, fmt: pct, hint: "Adds texture from the photo: hair, fur, wood grain." },
+    { k: "dsize",  label: "Detail size", min: 0.05, max: 0.6, step: 0.01, unit: "in", show: (c) => c.detail > 0 },
+    { k: "soften", label: "Smoothing", min: 0, max: 6, step: 1, fmt: (v) => v ? String(v) : "off", hint: "Rounds off noise so the bit leaves a cleaner surface." },
+    { k: "cut",    label: "Background cut-off", min: 0.02, max: 0.8, step: 0.01, fmt: pct, show: (c) => c.src === "ai" && c.bg === "floor", hint: "Raise it to drop more of the background to the flat floor." },
+    { k: "lift",   label: "Subject height off the floor", min: 0, max: 0.6, step: 0.01, fmt: pct, show: (c) => c.src === "ai" && c.bg === "floor" },
+    { k: "border", label: "Border width", min: 0, max: 2, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
+    { k: "fade",   label: "Border slope", min: 0.05, max: 1.5, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
+  ];
+  function pct(v) { return Math.round(v * 100) + "%"; }
+  const ADJ_DEFAULTS = { depth: 0.3, stock: 0.75, border: 0.5, fade: 0.35, dsize: 0.2, lift: 0, cut: 0.25, soft: 0.04, fsize: 1.5, denoise: 1, bg: "keep", invert: false };
+  const styleAdj = (style) => {
+    const st = STYLES[style], o = {};
+    for (const k of ["src", "curve", "flat", "detail", "dsize", "soften", "bg", "cut", "lift", "invert", "fsize", "soft", "denoise"]) o[k] = st[k] ?? ADJ_DEFAULTS[k];
+    return o;
+  };
   const SHAPES = { rect: "Rectangle", border: "With border", oval: "Oval" };
   const N_SAMPLES = 360;          // samples on the long side (preview + height map)
   const STL_SAMPLES = 220;        // samples on the long side of the emailed STL (keeps it ~3–5 MB)
@@ -32,7 +52,8 @@
   /* ---------- state (kept while you browse the site) ---------- */
   const S = {
     img: null, imgName: "", imgId: 0, photoBlob: null,
-    style: "portrait", wood: "walnut", depthKey: "medium", shape: "rect",
+    style: "portrait", wood: "walnut", shape: "rect",
+    adj: { ...ADJ_DEFAULTS, ...styleAdj("portrait") },
     W: 12, H: 9, lock: true,
     session: null, model: "idle", modelPct: 0, aiCache: null,
     Z: null, H01: null, nx: 0, ny: 0, dx: 0, usedAI: false, ai: null, crop: null,
@@ -170,8 +191,9 @@
 
   /* ---------- photo -> height ---------- */
   function cfg() {
-    const st = STYLES[S.style], dp = DEPTHS[S.depthKey];
-    return { ...st, depth: dp.depth, stock: dp.stock, shape: S.shape, border: S.shape === "rect" ? 0 : 0.5, fade: S.shape === "rect" ? 0 : 0.35 };
+    const a = S.adj;
+    const src = a.src === "ai" && S.model === "failed" ? "photo" : a.src;
+    return { ...STYLES[S.style], ...a, src, shape: S.shape, border: S.shape === "rect" ? 0 : a.border, fade: S.shape === "rect" ? 0 : a.fade };
   }
   async function heightmap(c, job) {
     const iw = S.img.width, ih = S.img.height;
@@ -472,7 +494,7 @@
       ];
       const total = files.reduce((n, x) => n + x.blob.size, 0);
       if (total > Site.MAX_ATTACH) files.pop();                 // drop the STL if it would be too big to email
-      const settings = { style: S.style, width_in: S.W, height_in: +S.H.toFixed(3), depth_in: c.depth, stock_in: c.stock, shape: S.shape, wood: S.wood, depth_from: S.usedAI ? "AI depth" : "photo brightness", crop_px: S.crop.map((v) => Math.round(v)), samples: [S.nx, S.ny] };
+      const settings = { style: S.style, width_in: S.W, height_in: +S.H.toFixed(3), depth_in: c.depth, stock_in: c.stock, shape: S.shape, wood: S.wood, adjustments: { curve: c.curve, flatten: c.flat, detail: c.detail, detail_size: c.dsize, smoothing: c.soften, background: c.bg, cutoff: c.cut, lift: c.lift, invert: !!c.invert, border: c.border, border_slope: c.fade }, depth_from: S.usedAI ? "AI depth" : "photo brightness", crop_px: S.crop.map((v) => Math.round(v)), samples: [S.nx, S.ny] };
       btn.textContent = "Sending…";
       Site.sendOrder({
         subject: `New carving request: ${inch(S.W)} × ${inch(S.H)} ${WOODS[S.wood].label} ${STYLES[S.style].label.toLowerCase()} from ${f.name.trim()}`,
@@ -482,7 +504,7 @@
           Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty,
           Size: `${inch(S.W)} wide × ${inch(S.H)} tall`,
           Wood: WOODS[S.wood].label, Style: STYLES[S.style].label, Shape: SHAPES[S.shape],
-          "Relief depth": `${DEPTHS[S.depthKey].label} (${inch(c.depth)} deep, on ${inch(c.stock)} board)`,
+          "Relief depth": `${inch(c.depth)} deep, on a ${inch(c.stock)} board`,
           "Depth from": S.usedAI ? "AI depth + photo detail" : "Photo brightness",
           Notes: f.notes.trim(),
           "Files attached": files.map((x) => x.name).join(", "),
@@ -511,12 +533,37 @@
     if (!el) return;
     el.querySelectorAll(".chip[data-g]").forEach((b) => {
       const g = b.dataset.g, k = b.dataset.k;
-      b.classList.toggle("on", (g === "style" && k === S.style) || (g === "wood" && k === S.wood) || (g === "depth" && k === S.depthKey) || (g === "shape" && k === S.shape));
+      b.classList.toggle("on", (g === "style" && k === S.style) || (g === "wood" && k === S.wood) || (g === "shape" && k === S.shape) || (g === "src" && k === S.adj.src) || (g === "bg" && k === S.adj.bg) || (g === "invert" && (k === "dark") === !!S.adj.invert));
     });
     $("cv-w").value = S.W; $("cv-h").value = S.H; $("cv-lock").checked = S.lock;
     $("cv-file").textContent = S.imgName ? "✓ " + S.imgName : "";
     updateSummary();
   }
+  /* sliders: drawn again whenever a choice changes which ones apply */
+  let adjTimer = 0;
+  function renderAdj() {
+    const box = $("cv-adj"); if (!box) return;
+    const c = cfg();
+    const fmt = (a, v) => a.fmt ? a.fmt(v) : (a.unit === "in" ? inch(v) : String(v));
+    const extra = `
+      ${c.src === "photo" ? `<div class="adj-group"><div class="adj-label">Raise</div><div class="chips">${chip("invert", "light", "Light areas", !c.invert)}${chip("invert", "dark", "Dark areas", !!c.invert)}</div></div>` : ""}
+      ${c.src === "ai" ? `<div class="adj-group"><div class="adj-label">Background</div><div class="chips">${chip("bg", "keep", "Keep it carved", c.bg !== "floor")}${chip("bg", "floor", "Drop to a flat floor", c.bg === "floor")}</div></div>` : ""}`;
+    box.innerHTML = extra + ADJ.filter((a) => !a.show || a.show(c)).map((a) => `
+      <label class="range" title="${esc(a.hint || "")}"><span>${esc(a.label)}</span><output data-o="${a.k}">${fmt(a, S.adj[a.k])}</output>
+        <input type="range" data-k="${a.k}" min="${a.min}" max="${a.max}" step="${a.step}" value="${S.adj[a.k]}">
+        ${a.hint ? `<small class="adj-hint">${esc(a.hint)}</small>` : ""}</label>`).join("");
+    box.querySelectorAll('input[type="range"]').forEach((inp) => inp.addEventListener("input", () => {
+      const a = ADJ.find((x) => x.k === inp.dataset.k), v = parseFloat(inp.value);
+      S.adj[a.k] = v;
+      if (a.k === "depth" && S.adj.stock < v + 0.25) { S.adj.stock = Math.ceil((v + 0.25) * 8) / 8; const s = box.querySelector('[data-k="stock"]'); if (s) { s.value = S.adj.stock; box.querySelector('[data-o="stock"]').textContent = inch(S.adj.stock); } }
+      if (a.k === "stock" && v < S.adj.depth + 0.125) { S.adj.stock = Math.ceil((S.adj.depth + 0.125) * 8) / 8; inp.value = S.adj.stock; }
+      box.querySelector(`[data-o="${a.k}"]`).textContent = fmt(a, S.adj[a.k]);
+      updateSummary();
+      clearTimeout(adjTimer);
+      adjTimer = setTimeout(() => rebuild(true), a.k === "stock" ? 60 : 220);
+    }));
+  }
+
   function render() {
     el.innerHTML = `<div class="carve">
       <div class="carve-stage">
@@ -550,14 +597,22 @@
           <div class="chips" style="margin-top:12px">${Object.entries(SHAPES).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
         </div>
         <div>
-          <h3><i>4</i>Wood &amp; depth</h3>
+          <h3><i>4</i>Wood</h3>
           <div class="chips">${Object.entries(WOODS).map(([k, v]) => chip("wood", k, v.label, k === S.wood, `<span class="swatch" style="background:${v.color}"></span>`)).join("")}</div>
-          <div class="chips" style="margin-top:12px">${Object.entries(DEPTHS).map(([k, v]) => chip("depth", k, v.label + " (" + inch(v.depth) + ")", k === S.depthKey)).join("")}</div>
+        </div>
+        <div>
+          <h3><i>5</i>Depth &amp; relief</h3>
+          <div class="adj-group">
+            <div class="adj-label">3D shape from</div>
+            <div class="chips">${chip("src", "ai", "AI depth (3D shape)", S.adj.src === "ai")}${chip("src", "photo", "Photo light & dark", S.adj.src === "photo")}</div>
+          </div>
+          <div id="cv-adj"></div>
+          <button type="button" class="btn ghost small" id="cv-reset-adj" style="margin-top:14px">Reset to ${esc(STYLES[S.style].label.toLowerCase())} settings</button>
         </div>
         <div class="summary" id="cv-summary"></div>
         <div class="status" id="cv-status"></div>
         <div>
-          <h3><i>5</i>Send it to us</h3>
+          <h3><i>6</i>Send it to us</h3>
           <div style="display:grid;gap:12px">
             <div class="row2">
               <label class="fld">Name *<input id="cv-name" autocomplete="name"></label>
@@ -577,7 +632,9 @@
     const f = S.form;
     $("cv-name").value = f.name; $("cv-email").value = f.email; $("cv-phone").value = f.phone; $("cv-qty").value = f.qty; $("cv-notes").value = f.notes;
     paintControls();
+    renderAdj();
     setStatus(S.status, S.statusErr);
+    $("cv-reset-adj").addEventListener("click", () => { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; paintControls(); renderAdj(); rebuild(true); });
 
     // events
     const pick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => openPhoto(i.files[0]); i.click(); };
@@ -593,10 +650,12 @@
       const b = e.target.closest(".chip[data-g]"); if (!b) return;
       const g = b.dataset.g, k = b.dataset.k;
       if (g === "wood") { S.wood = k; paintControls(); setWood(); return; }
-      if (g === "style") S.style = k;
-      if (g === "depth") S.depthKey = k;
+      if (g === "style") { S.style = k; S.adj = { ...S.adj, ...styleAdj(k) }; $("cv-reset-adj").textContent = `Reset to ${STYLES[k].label.toLowerCase()} settings`; }
       if (g === "shape") S.shape = k;
-      paintControls(); rebuild(true);
+      if (g === "src") { if (k === "ai" && S.model === "failed") { setStatus("AI depth couldn't load on this device, so the photo's light and dark areas are used.", true); return; } S.adj.src = k; }
+      if (g === "bg") S.adj.bg = k;
+      if (g === "invert") S.adj.invert = k === "dark";
+      paintControls(); renderAdj(); rebuild(true);
     });
     const sizeChange = (which) => {
       let w = parseFloat($("cv-w").value), h = parseFloat($("cv-h").value);

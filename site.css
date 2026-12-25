@@ -238,6 +238,11 @@ p { margin: 0 0 1em; }
 .range output { color: var(--ink); font-weight: 600; }
 .lock { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .lock input { accent-color: var(--accent); }
+#cv-adj { display: grid; gap: 16px; margin-top: 16px; }
+.adj-group { display: grid; gap: 8px; }
+.adj-label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.adj-hint { grid-column: 1 / -1; font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.4; }
+.range input[type="range"] { height: 22px; cursor: pointer; }
 .summary { display: grid; gap: 6px; font-size: 14px; color: var(--ink-2); padding: 14px 16px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); }
 .summary div { display: flex; justify-content: space-between; gap: 12px; }
 .summary b { color: var(--ink); font-weight: 600; text-align: right; }
