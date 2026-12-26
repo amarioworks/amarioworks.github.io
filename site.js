@@ -91,12 +91,26 @@
   }
 
   /* ---------- views ---------- */
+  // our work, beside the headline: the photos/Homepage folders, or the first photo of each project, or "coming soon" tiles
+  function heroWork() {
+    const home = Site.homeItems.slice(0, 9), picks = featuredPhotos();
+    const tiles = home.length ? home.map((it, i) => ({ attr: `data-home="${i}"`, src: it.photos[0].thumb, a: it.title, b: it.photos.length > 1 ? it.photos.length + " photos" : "" }))
+      : picks.map((p) => ({ attr: `data-feat="${esc(p.path)}"`, src: p.thumb, a: p.cat === p.item ? p.cat : p.item, b: p.cat === p.item ? "" : p.cat }));
+    const n = tiles.length || 5;
+    return `<div class="hero-work" aria-label="${esc(Site.content.work.title)}">
+        <div class="hero-work-head"><b>${esc(Site.content.work.title)}</b><a href="#/work">See all projects <span class="arr">→</span></a></div>
+        <div class="feats n${n}${n > 5 ? " many" : ""}">${tiles.length ? tiles.map((q) => `
+          <a class="feat" href="#/work" ${q.attr}><img src="${esc(Site.img(q.src))}" alt="${esc(q.a)}"><span class="feat-cap"><b>${esc(q.a)}</b>${q.b ? `<i>${esc(q.b)}</i>` : ""}</span></a>`).join("") : Array(5).fill(`<a class="feat ph" href="#/work">${shopPh}</a>`).join("")}</div>
+      </div>`;
+  }
+
   function hero() {
     const h = Site.content.hero;
     const tags = String(h.tags || "").trim();
     return `<section class="hero" data-section="hero">
       <div class="hero-media" data-image="hero.image"><img src="${esc(Site.img(h.image))}" alt="" fetchpriority="high"></div>
       <div class="wrap hero-inner fade-in">
+        <div class="hero-copy">
         ${t("hero.eyebrow", "div", "eyebrow")}
         <h1 data-edit="hero.title" style="white-space:pre-line">${esc(h.title)}</h1>
         ${t("hero.text", "p", "lead")}
@@ -105,6 +119,8 @@
           <a class="btn ghost" href="#/shop">Shop ready-made pieces</a>
         </div>
         ${tags.length || Site.edit ? t("hero.tags", "div", "hero-tags") : ""}
+        </div>
+        ${heroWork()}
       </div>
     </section>`;
   }
@@ -138,27 +154,6 @@
   </svg>`;
 
   const sections = {
-    work: () => {
-      const picks = featuredPhotos(), home = Site.homeItems.slice(0, 9);
-      if (home.length) return `<div class="wrap reveal">
-        <div class="section-head"><div><span class="kicker">Featured work</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
-        <div class="featured">${home.map((it, i) => `
-          <a class="feat" href="#/work" data-home="${i}">
-            <img src="${esc(Site.img(it.photos[0].thumb))}" alt="${esc(it.title)}" loading="lazy">
-            <span class="feat-cap"><b>${esc(it.title)}</b>${it.photos.length > 1 ? `<i>${it.photos.length} photos</i>` : ""}</span>
-          </a>`).join("")}</div>
-        <p style="margin-top:28px"><a class="btn ghost" href="#/work">See all projects <span class="arr">→</span></a></p>
-      </div>`;
-      return `<div class="wrap reveal">
-        <div class="section-head"><div><span class="kicker">Featured work</span>${t("work.title", "h2")}</div>${t("work.text", "p")}</div>
-        <div class="featured${picks.length ? "" : " empty"}">${picks.length ? picks.map((p) => `
-          <a class="feat" href="#/work" data-feat="${esc(p.path)}">
-            <img src="${esc(Site.img(p.thumb))}" alt="${esc(p.item)}" loading="lazy">
-            <span class="feat-cap"><b>${esc(p.cat === p.item ? p.cat : p.item)}</b><i>${esc(p.cat)}</i></span>
-          </a>`).join("") : [0, 1, 2, 3, 4].map(() => `<div class="feat ph">${shopPh}</div>`).join("")}</div>
-        <p style="margin-top:28px"><a class="btn ghost" href="#/work">See all projects <span class="arr">→</span></a></p>
-      </div>`;
-    },
     carving: () => `<div class="wrap reveal"><div class="promo">
         <div>
           <span class="kicker">New · Try it now</span>
@@ -743,6 +738,36 @@
     window.dispatchEvent(new Event("themechange"));
   });
   Site.stageColor = () => getComputedStyle(document.documentElement).getPropertyValue("--stage-2").trim() || "#e4dfd7";
+  // Number boxes: every slider in the designers is shown as a box to type in, with its unit. The slider stays in the page,
+  // hidden, and does the work, so whatever listens to it keeps listening.
+  Site.numberBoxes = (root) => {
+    for (const r of (root || document).querySelectorAll('.range input[type="range"]:not([data-boxed])')) {
+      r.dataset.boxed = "1"; r.hidden = true;
+      const lab = r.closest(".range"), out = lab.querySelector("output"), txt = out ? out.textContent.trim() : "", names = r.dataset.names ? r.dataset.names.split("|") : null;
+      if (out) out.hidden = true;
+      lab.classList.add("boxed");
+      const push = (v) => { r.value = v; r.dispatchEvent(new Event("input", { bubbles: true })); };
+      if (names) {
+        const sel = document.createElement("select"); sel.className = "numbox-sel";
+        sel.innerHTML = names.map((n, i) => `<option value="${+r.min + i}"${+r.min + i === +r.value ? " selected" : ""}>${esc(n)}</option>`).join("");
+        sel.addEventListener("change", () => push(sel.value)); r.before(sel); continue;
+      }
+      const pct = txt.endsWith("%"), k = pct ? 100 : 1, unit = pct ? "%" : /″$/.test(txt) ? "in" : /×$/.test(txt) ? "×" : "", step = +r.step || 0.01, whole = Number.isInteger(step);
+      const tidy = (v) => String(+(v * k).toFixed(pct ? 1 : 3)), wrap = document.createElement("span"), box = document.createElement("input");
+      wrap.className = "numbox"; box.type = "number"; box.inputMode = "decimal"; box.min = tidy(+r.min); box.max = tidy(+r.max); box.step = whole ? step : "any";
+      box.value = tidy(+r.value); box.title = `${box.min} to ${box.max}${unit ? " " + unit : ""}`; if (+r.min < 0) box.inputMode = "text";
+      if (!whole) r.step = "any";                                   // keep exactly what was typed
+      box.addEventListener("input", () => { const v = parseFloat(box.value) / k; if (v >= +r.min - 1e-9 && v <= +r.max + 1e-9) push(v); });
+      box.addEventListener("change", () => { let v = parseFloat(box.value) / k; if (!(v === v)) v = +r.value; v = Math.min(+r.max, Math.max(+r.min, v)); push(v); box.value = tidy(+r.value); });
+      box.addEventListener("keydown", (e) => {   // arrow keys nudge by a sensible amount
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return; e.preventDefault();
+        const v = Math.min(+r.max, Math.max(+r.min, Math.round((+r.value + (e.key === "ArrowUp" ? step : -step)) / step) * step)); push(v); box.value = tidy(v);
+      });
+      r.addEventListener("sync", () => { box.value = tidy(+r.value); });
+      wrap.append(box); if (unit) { const u = document.createElement("i"); u.textContent = unit; wrap.append(u); }
+      r.before(wrap);
+    }
+  };
   let navCount = 0;   // pages visited since the site opened, so Back never leaves the site
   window.addEventListener("hashchange", () => { navCount = Math.max(0, navCount + 1); });
   document.addEventListener("click", (e) => { if (e.target.closest("#nav-back")) { if (navCount > 0) { navCount -= 2; history.back(); } else location.hash = "#/"; } });

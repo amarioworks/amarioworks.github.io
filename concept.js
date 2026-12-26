@@ -465,7 +465,7 @@
   }
   function rerender() { const c = $("cz-controls"); if (c) { c.innerHTML = panel(); wireControls(); } }
   function wireControls() {
-    const c = $("cz-controls");
+    const c = $("cz-controls"); Site.numberBoxes(c);
     c.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
       const g = b.dataset.g, k = b.dataset.k; let refit = false;
       if (g === "piece") {

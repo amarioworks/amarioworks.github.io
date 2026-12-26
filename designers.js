@@ -869,7 +869,7 @@
         <p class="join-note" id="dz-join"></p>
         <label class="range"><span>Letter spacing</span><output id="dz-sp-o">${Math.round((S.spacing || 0) * 100)}%</output><input type="range" id="dz-sp" min="-0.3" max="0.3" step="0.01" value="${S.spacing || 0}"></label>
         <label class="range" style="margin-top:14px"><span>Thicken letters</span><output id="dz-th-o">${Math.round((S.thick || 0) * 100)}%</output><input type="range" id="dz-th" min="0" max="1" step="0.05" value="${S.thick || 0}"></label>
-        <p class="adj-hint" style="margin:10px 0 0">${S.join ? "Letters slide together until they touch, and small gaps (like the dot on an i) get a short neck of wood. Lines dragged far apart stay separate." : "Or do it by hand: slide the spacing down until letters touch, then switch the preview to <b>Arrange</b> and drag each line on top of the next."}</p>
+        <p class="adj-hint" style="margin:10px 0 0">${S.join ? "Letters slide together until they touch, and small gaps (like the dot on an i) get a short neck of wood. Lines dragged far apart stay separate." : "Or do it by hand: lower the letter spacing until letters touch (try −10), then switch the preview to <b>Arrange</b> and drag each line on top of the next."}</p>
       </div>
       <div><h3><i>4</i>Stand on a table</h3>
         <div class="chips">${chip("stand", "none", "No base", S.stand === "none")}${chip("stand", "bar", "Line along the bottom", S.stand === "bar")}${chip("stand", "foot", "Line + wide foot", S.stand === "foot")}</div>
@@ -1029,7 +1029,7 @@
   }
   function rerenderControls() { const c = $("dz-controls"); if (!c) return; c.innerHTML = S.kind === "sign" ? panelSign() : panelBoard(); wireControls(); }
   function wireControls() {
-    const c = $("dz-controls");
+    const c = $("dz-controls"); Site.numberBoxes(c);
     c.querySelectorAll("[data-line]").forEach((i) => i.addEventListener("input", () => { S.lines[+i.dataset.line].text = i.value; later(); }));
     c.querySelectorAll("[data-lsize]").forEach((i) => i.addEventListener("change", () => { S.lines[+i.dataset.lsize].size = i.value; later(10); }));
     const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; S[key] = v; rebuild(false); }); };

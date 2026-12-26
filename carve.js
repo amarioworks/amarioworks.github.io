@@ -52,8 +52,7 @@
     { k: "round",  label: "Rounded edges", min: 0.01, max: 0.1, step: 0.005, fmt: (v) => Math.round(v * 1000) / 10 + "%", show: (c) => c.src !== "photo", hint: "How softly people and objects round up off whatever is behind them." },
     { k: "pillow", label: "Subject roundness", min: 0, max: 1, step: 0.05, fmt: pct, show: (c) => c.bg === "floor", hint: "Rounds the subject up off the background, like a carved medallion." },
     { k: "lift",   label: "Subject height off the floor", min: 0, max: 0.6, step: 0.01, fmt: pct, show: (c) => c.bg === "floor" },
-    { k: "border", label: "Border width", min: 0, max: 2, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
-    { k: "fade",   label: "Border slope", min: 0.05, max: 1.5, step: 0.05, unit: "in", show: (c) => c.shape !== "rect" },
+    { k: "border", label: "Flat edge around the oval", min: 0, max: 2, step: 0.05, unit: "in", show: (c) => c.shape === "oval" && S.frame.k === "none" },
   ];
   function pct(v) { return Math.round(v * 100) + "%"; }
   const ADJ_DEFAULTS = { depth: 0.3, stock: 0.75, border: 0.5, fade: 0.35, dsize: 0.2, lift: 0, cut: 0.25, soft: 0.04, fsize: 1.5, denoise: 1, bg: "keep", invert: false, pillow: 0, cutAuto: true, round: 0.045, fine: 2, tex: 1 };
@@ -63,14 +62,51 @@
     o.cutAuto = true;
     return o;
   };
-  const SHAPES = { rect: "Rectangle", border: "With border", oval: "Oval" };
+  const SHAPES = { rect: "Rectangle", oval: "Oval" };
+  // Carved frames. Each design is a height 0…1 at x (0 = outer edge, 1 = picture) and a distance s along a side whose length is len.
+  const dome = (r) => r >= 1 ? 0 : Math.sqrt(1 - r * r);
+  const rep = (s, len, pitch) => { const n = Math.max(1, Math.round(len / pitch)), p = len / n, q = (s + len / 2) / p, c = Math.round(q); return { f: (q - c) * p, p }; };   // offset from the nearest repeat, ending evenly at the corners
+  const lip = (x) => 0.7 + 0.3 * smooth(0, 0.05, x);
+  const KEY = ["11111110", "10000010", "10111010", "10100010", "10111110", "10000000", "11111111"];
+  const FRAMES = {
+    none:    { label: "No frame" },
+    plain:   { label: "Plain", h: (x) => lip(x) * smooth(1, 0.93, x) },
+    bevel:   { label: "Beveled", h: (x) => x < 0.22 ? lip(x) : 1 - 0.95 * (x - 0.22) / 0.78 },
+    round:   { label: "Rounded", h: (x) => dome(Math.abs(x - 0.5) * 2) },
+    classic: { label: "Classic", h: (x) => x < 0.14 ? 0.42 + 0.22 * dome(Math.abs(x - 0.07) / 0.07) : x < 0.46 ? 0.46 + 0.54 * (1 - Math.cos((x - 0.14) / 0.32 * Math.PI / 2)) : x < 0.6 ? 1 : x < 0.86 ? 0.3 + 0.7 * dome((x - 0.6) / 0.26) * 0.75 : 0.3 + 0.24 * dome(Math.abs(x - 0.93) / 0.07) },
+    step:    { label: "Stepped", h: (x) => 1 - 0.32 * smooth(0.33, 0.37, x) - 0.32 * smooth(0.64, 0.68, x) - 0.36 * smooth(0.95, 1, x) },
+    bead:    { label: "Beaded", h: (x, s, len, w) => { const { f, p } = rep(s, len(0.68 * w), 0.36 * w), b = dome(Math.hypot(f, (x - 0.68) * w) / (p * 0.47)); return Math.max(x < 0.4 ? lip(x) * smooth(0.4, 0.34, x) : 0, 0.3 * smooth(1, 0.95, x), 0.3 + 0.6 * b * (b > 0 ? 1 : 0)); } },
+    rope:    { label: "Rope", h: (x, s, len, w) => { const n = Math.max(2, Math.round(len(0.5 * w) / (0.42 * w))), q = (s + len(0.5 * w) / 2) / len(0.5 * w) * n, r = Math.abs(x - 0.5) / 0.36, k = Math.pow(Math.abs(Math.sin(Math.PI * (q + (x - 0.5) * 1.5))), 0.55); return Math.max(0.22, r < 1 ? 0.22 + dome(r) * (0.33 + 0.45 * k) : 0, x < 0.1 || x > 0.9 ? 0.45 : 0); } },
+    leaf:    { label: "Leaves", corner: true, h: (x, s, len, w) => { let v = x < 0.08 || x > 0.92 ? 0.62 : 0.24; const y = (x - 0.5) * w, L = len(w) , P = 0.62 * w, n = Math.max(1, Math.round(L / 2 / P)), p = L / 2 / n, a = Math.abs(s);
+      v = Math.max(v, 0.24 + 0.34 * dome(Math.abs(y) / (0.045 * w)));
+      for (const sg of [-1, 1]) for (let i = Math.floor(a / p) - 1; i <= a / p + 1; i++) { if (i < 0 || i >= n) continue; const u0 = a - (i + (sg > 0 ? 0.42 : 0.58)) * p, y0 = y - sg * 0.2 * w, c = 0.8, d = 0.6 * sg, u = u0 * c + y0 * d, t = -u0 * d + y0 * c, W2 = 0.13 * w * Math.max(0, 1 - Math.pow(u / (0.3 * w), 2)); if (Math.abs(u) < 0.3 * w && Math.abs(t) < W2) v = Math.max(v, 0.34 + 0.6 * dome(Math.abs(t) / W2) - 0.2 * smooth(0.02 * w, 0, Math.abs(t))); }
+      return v; } },
+    shell:   { label: "Scallops", corner: true, h: (x, s, len, w) => { const { f, p } = rep(s - len(w) / len(w) * 0, len(w), 0.95 * w), g = Math.abs(Math.abs(f) > p / 2 ? p / 2 : f), y = (0.94 - x) * w, r = Math.hypot(f / (p * 0.5), y / (0.8 * w)); void g; if (x < 0.07 || x > 0.94) return 0.6; if (r >= 1) return 0.24; const an = Math.atan2(f, y); return 0.3 + 0.7 * dome(r * 0.97) * (0.72 + 0.28 * Math.abs(Math.cos(an * 4.5))) * smooth(1, 0.93, r) ; } },
+    greek:   { label: "Greek key", corner: true, h: (x, s, len, w) => { if (x < 0.08 || x > 0.92) return 0.9; const L = len(w), c0 = 0.72 * w / 7, n = Math.max(1, Math.round(L / (8 * c0))), q = ((s + L / 2) / L * n) % 1, i = Math.min(7, Math.max(0, Math.floor(q * 8))), j = Math.floor((x - 0.14) / 0.72 * 7); return j < 0 || j > 6 ? 0.28 : KEY[j][i] === "1" ? 0.9 : 0.28; } },
+  };
+  // corner block for the patterned frames: a small carved rosette
+  const rosette = (u, v) => { const r = Math.hypot(u, v), a = Math.atan2(v, u); if (Math.max(Math.abs(u), Math.abs(v)) > 0.84) return 0.62; return r < 0.2 ? 0.5 + 0.5 * dome(r / 0.2) : r < 0.74 ? 0.32 + 0.6 * Math.pow(Math.abs(Math.cos(a * 4)), 0.6) * dome(Math.abs(r - 0.47) / 0.28) : 0.24; };
+  // height of a frame of width w around an a × b picture, at a point measured from the picture's lower left corner (null inside the picture)
+  function frameAt(F, oval, a, b, w, X, Y) {
+    if (oval) {
+      const A = a / 2, B = b / 2, x = X - A, y = Y - B, q = Math.hypot(x / A, y / B); if (q < 1) return null;
+      const d = (q - 1) * q / Math.hypot(x / (A * A), y / (B * B)); if (d > w) return 0.3;
+      const am = A + w / 2, bm = B + w / 2, t = Math.atan2(y / bm, x / am), Pm = Math.PI * (3 * (am + bm) - Math.sqrt((3 * am + bm) * (am + 3 * bm)));
+      return F.h(1 - d / w, t / (2 * Math.PI) * Pm, () => Pm, w);
+    }
+    if (X >= 0 && X <= a && Y >= 0 && Y <= b) return null;
+    const dx = Math.min(X + w, a + w - X), dy = Math.min(Y + w, b + w - Y), side = dx < dy;   // distance in from the outer edge
+    if (F.corner && dx < w && dy < w) return rosette((dx / w) * 2 - 1, (dy / w) * 2 - 1);
+    const L = (side ? b : a) + 2 * w, s = side ? Y - b / 2 : X - a / 2;
+    return F.h((side ? dx : dy) / w, s, (d) => L - 2 * d, w);
+  }
   const N_SAMPLES = SMALL_DEVICE ? 440 : 640;   // samples on the long side (preview + height map)
   const STL_SAMPLES = 220;        // samples on the long side of the emailed STL (keeps it ~3–5 MB)
 
   /* ---------- state (kept while you browse the site) ---------- */
   const S = {
     img: null, imgName: "", imgId: 0, photoBlob: null,
-    style: "portrait", wood: "walnut", shape: "rect", look: "clay",
+    style: "portrait", wood: "walnut", shape: "rect", frame: { k: "none", w: 1, h: 0.1 }, look: "clay",
     adj: { ...ADJ_DEFAULTS, ...styleAdj("portrait") },
     W: 12, H: 9, lock: true,
     session: null, model: "idle", modelPct: 0, aiCache: null,
@@ -381,7 +417,8 @@
     let src = a.src;
     if (src === "hd" && S.hdFailed) src = "ai";
     if (src === "ai" && S.model === "failed") src = "photo";
-    return { ...STYLES[S.style], ...a, src, shape: S.shape, border: S.shape === "rect" ? 0 : a.border, fade: S.shape === "rect" ? 0 : a.fade };
+    const fr = S.frame.k !== "none", bare = S.shape === "oval" && !fr, total = a.depth + (fr ? S.frame.h : 0);
+    return { ...STYLES[S.style], ...a, src, shape: S.shape, border: bare ? a.border : 0, fade: bare ? a.fade : 0, total, stock: Math.max(a.stock, Math.ceil((total + 0.125) * 8) / 8) };
   }
   /* ---------- background removal ---------- */
   // threshold that best splits near from far (Otsu), on 0..1 values
@@ -646,7 +683,7 @@
     } else levels(h, 0.5);
 
     // 7. border / oval frame
-    if (c.shape !== "rect" && (c.border > 0 || c.fade > 0)) {
+    if (c.border > 0 || c.fade > 0) {
       const B = Math.max(0, Math.min(c.border, Math.min(W, H) * 0.12)), F = Math.max(1e-6, c.fade);
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
         const X = i * dx, Y = j * dx; let e;
@@ -660,11 +697,54 @@
     for (let k = 0; k < n; k++) if (!(h[k] === h[k])) h[k] = 0;
     if (texAdd) for (let k = 0; k < n; k++) { if (h[k] < 0.995) h[k] = Math.min(1, Math.max(0, h[k] + texAdd[k] * (mask ? mask[k] : 1))); }
     for (let k = 0; k < n; k++) h[k] = Math.min(1, Math.max(0, h[k]));
-    const Z = new Float32Array(n);
-    for (let k = 0; k < n; k++) Z[k] = (h[k] - 1) * c.depth;
     if (job !== S.job) return false;
-    Object.assign(S, { Z, H01: h, nx, ny, dx, gW: W, gH: H, crop, usedAI, ai, mask });
+    Object.assign(S, { pic: { h, nx, ny, dx, W, H, mask }, crop, usedAI, ai });
+    putFrame();
     return true;
+  }
+  // sets the finished picture into its frame (quick, so trying frames doesn't run the AI again)
+  function putFrame() {
+    const c = cfg(), { h, nx, ny, dx, W, H } = S.pic, F = FRAMES[S.frame.k];
+    if (!F.h) { const Z = new Float32Array(h.length); for (let k = 0; k < Z.length; k++) Z[k] = (h[k] - 1) * c.depth; Object.assign(S, { Z, H01: h, nx, ny, dx, gW: W, gH: H }); return; }
+    const m = Math.max(3, Math.round(S.frame.w / dx)), w = m * dx, NX = nx + 2 * m, NY = ny + 2 * m, Z = new Float32Array(NX * NY), H01 = new Float32Array(NX * NY), oval = S.shape === "oval", amp = S.frame.h + 0.55 * c.depth;
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i, v = frameAt(F, oval, W, H, w, (i - m) * dx, (j - m) * dx);
+      Z[k] = v == null ? (h[(j - m) * nx + i - m] - 1) * c.depth - S.frame.h : -(1 - Math.min(1, Math.max(0, v))) * amp;
+      H01[k] = 1 + Z[k] / c.total;
+    }
+    Object.assign(S, { Z, H01, nx: NX, ny: NY, dx, gW: W + 2 * w, gH: H + 2 * w });
+  }
+  // small shaded picture of a frame's corner for the buttons
+  function frameThumb(k) {
+    const N = 132, cv = document.createElement("canvas"); cv.width = cv.height = N; const x = cv.getContext("2d"), im = x.createImageData(N, N), F = FRAMES[k], z = new Float32Array(N * N), a = 6, w = 1, sc = 2.3 / N, amp = 0.32;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = F.h ? frameAt(F, false, a, a, w, i * sc - w, a + w - j * sc) : null; z[j * N + i] = (v == null ? 0.05 : v) * amp; }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const p = (J, I) => z[Math.min(N - 1, Math.max(0, J)) * N + Math.min(N - 1, Math.max(0, I))], gx = (p(j, i + 1) - p(j, i - 1)) / (2 * sc), gy = (p(j + 1, i) - p(j - 1, i)) / (2 * sc), l = Math.max(0, Math.min(1.25, (0.5 * gx + 0.55 * gy + 0.68) / Math.hypot(gx, gy, 1) + 0.22)), q = (j * N + i) * 4;
+      im.data[q] = 188 * l; im.data[q + 1] = 146 * l; im.data[q + 2] = 104 * l; im.data[q + 3] = 255;
+    }
+    x.putImageData(im, 0, 0); return cv.toDataURL();
+  }
+  const frameText = () => S.frame.k === "none" ? "No frame" : `${FRAMES[S.frame.k].label}, ${inch(S.frame.w)} wide`;
+  const fullSize = () => { const e = S.frame.k === "none" ? 0 : 2 * S.frame.w; return `${inch(S.W + e)} × ${inch(S.H + e)}`; };
+  function renderFrame() {
+    const b = $("cv-frame"); if (!b) return;
+    renderFrame.thumbs ||= Object.fromEntries(Object.keys(FRAMES).map((k) => [k, frameThumb(k)]));
+    b.innerHTML = `<div class="frame-grid">${Object.entries(FRAMES).map(([k, v]) => `<button type="button" class="frame-opt${k === S.frame.k ? " on" : ""}" data-frame="${k}"><img src="${renderFrame.thumbs[k]}" alt="">${esc(v.label)}</button>`).join("")}</div>
+      ${S.frame.k === "none" ? "" : `<div class="adj-boxes" style="margin-top:14px"><label class="range"><span>Frame width</span><output>${inch(S.frame.w)}</output><input type="range" data-fr="w" min="0.4" max="4" step="0.05" value="${S.frame.w}"></label>
+      <label class="range"><span>Frame height above the picture</span><output>${inch(S.frame.h)}</output><input type="range" data-fr="h" min="0" max="0.75" step="0.05" value="${S.frame.h}"></label></div>
+      <p class="adj-hint" style="margin:10px 0 0">The frame is carved from the same board and goes around your picture. Finished size: <b id="cv-full">${fullSize()}</b></p>`}`;
+    Site.numberBoxes(b);
+    b.querySelectorAll("[data-frame]").forEach((q) => q.addEventListener("click", () => {
+      const was = S.frame.k; S.frame.k = q.dataset.frame;
+      if (was === "none" && !S.frame.set) { S.frame.set = true; S.frame.w = Math.max(0.5, Math.round(Math.min(S.W, S.H) * 0.12 * 4) / 4); }
+      renderFrame(); renderAdj(); reframe(S.shape === "oval" && (was === "none") !== (S.frame.k === "none"), was === "none" || S.frame.k === "none");
+    }));
+    b.querySelectorAll("[data-fr]").forEach((i) => i.addEventListener("input", () => { S.frame[i.dataset.fr] = parseFloat(i.value); const f = $("cv-full"); if (f) f.textContent = fullSize(); clearTimeout(adjTimer); adjTimer = setTimeout(() => reframe(false, i.dataset.fr === "w"), 160); }));
+  }
+  function reframe(full, refit) {
+    updateSummary(); if (!S.Z) return;
+    if (full) { rebuild(false); return; }
+    putFrame(); buildPreview(!refit); drawMinis();
   }
 
   /* ---------- 3D preview (three.js) ---------- */
@@ -749,7 +829,7 @@
   function draw() {
     if (!R3.r) return;
     // the piece is looked at like a picture: it always stays upright, dragging only turns it left/right or tips it back
-    const { cam, tgt, yaw, pitch, dist, sun, rim } = R3, L = Math.max(S.W, S.H) * 2;
+    const { cam, tgt, yaw, pitch, dist, sun, rim } = R3, L = Math.max(S.gW || S.W, S.gH || S.H) * 2;
     cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), tgt.y - dist * Math.sin(pitch), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch));
     cam.lookAt(tgt);
     sun.position.set(tgt.x - L * 0.75, tgt.y + L * 0.95, tgt.z + L * 0.42);   // low, raking light shows the relief like a shop light
@@ -787,7 +867,7 @@
 
   /* ---------- outputs for the order email ---------- */
   function stlBlob() {
-    const c = cfg(), k = Math.min(1, (STL_SAMPLES - 1) / (Math.max(S.nx, S.ny) - 1));
+    const c = cfg(), k = Math.min(1, ((S.frame.k === "none" ? STL_SAMPLES : STL_SAMPLES + 40) - 1) / (Math.max(S.nx, S.ny) - 1));
     const nx = Math.max(2, Math.round((S.nx - 1) * k) + 1), ny = Math.max(2, Math.round((S.ny - 1) * k) + 1);
     const Z = k < 1 ? resample(S.Z, S.nx, S.ny, nx, ny, false) : S.Z, dx = S.gW / (nx - 1);
     const zb = -Math.abs(c.stock), loop = loopIdx(nx, ny), n = loop.length;
@@ -831,14 +911,14 @@
     const m = $("cv-minis"); if (!m) return;
     m.hidden = !S.Z;
     if (!S.Z) return;
-    const tw = 320, th = Math.max(1, Math.round(tw * S.gH / S.gW));
+    const PC = S.pic, tw = 320, th = Math.max(1, Math.round(tw * PC.H / PC.W));
     const p = $("cv-m-photo"); p.width = tw; p.height = th;
     const px = p.getContext("2d"); px.fillStyle = "#fff"; px.fillRect(0, 0, tw, th); px.drawImage(S.img, ...S.crop, 0, 0, tw, th);
-    if (S.mask) {
+    if (PC.mask) {
       const im = px.getImageData(0, 0, tw, th);
       for (let y = 0; y < th; y++) for (let X = 0; X < tw; X++) {
-        const i = Math.min(S.nx - 1, Math.round(X / (tw - 1) * (S.nx - 1))), j = S.ny - 1 - Math.min(S.ny - 1, Math.round(y / (th - 1) * (S.ny - 1)));
-        const m = S.mask[j * S.nx + i], o = (y * tw + X) * 4, chk = ((X >> 3) + (y >> 3)) & 1 ? 46 : 34;
+        const i = Math.min(PC.nx - 1, Math.round(X / (tw - 1) * (PC.nx - 1))), j = PC.ny - 1 - Math.min(PC.ny - 1, Math.round(y / (th - 1) * (PC.ny - 1)));
+        const m = PC.mask[j * PC.nx + i], o = (y * tw + X) * 4, chk = ((X >> 3) + (y >> 3)) & 1 ? 46 : 34;
         for (let c = 0; c < 3; c++) im.data[o + c] = im.data[o + c] * m + chk * (1 - m);
       }
       px.putImageData(im, 0, 0);
@@ -846,8 +926,8 @@
     const d = $("cv-m-depth"); d.width = tw; d.height = th;
     const dx = d.getContext("2d"), im = dx.createImageData(tw, th);
     for (let y = 0; y < th; y++) for (let X = 0; X < tw; X++) {
-      const i = Math.min(S.nx - 1, Math.round(X / (tw - 1) * (S.nx - 1))), j = S.ny - 1 - Math.min(S.ny - 1, Math.round(y / (th - 1) * (S.ny - 1)));
-      const v = Math.round(S.H01[j * S.nx + i] * 255), o = (y * tw + X) * 4;
+      const i = Math.min(PC.nx - 1, Math.round(X / (tw - 1) * (PC.nx - 1))), j = PC.ny - 1 - Math.min(PC.ny - 1, Math.round(y / (th - 1) * (PC.ny - 1)));
+      const v = Math.round(PC.h[j * PC.nx + i] * 255), o = (y * tw + X) * 4;
       im.data[o] = im.data[o + 1] = im.data[o + 2] = v; im.data[o + 3] = 255;
     }
     dx.putImageData(im, 0, 0);
@@ -907,7 +987,7 @@
       const big = await Site.shrinkImage(file, 2000, 0.9);       // working copy
       const small = await Site.shrinkImage(file, 1600, 0.85);    // copy that gets emailed
       S.img = big.canvas; S.imgName = file.name; S.imgId++; S.aiCache = null; S.photoBlob = small.blob;
-      if (S.lock) S.H = Math.round(S.W * big.h / big.w * 4) / 4;
+      if (S.lock) S.H = Math.round(S.W * big.h / big.w * 4) / 4; renderFrame();
       S.plainBg = plainBackground(big.canvas);
       paintControls();
       rebuild(false);
@@ -936,7 +1016,7 @@
       ];
       const total = files.reduce((n, x) => n + x.blob.size, 0);
       if (total > Site.MAX_ATTACH) files.pop();                 // drop the STL if it would be too big to email
-      const settings = { style: S.style, width_in: S.W, height_in: +S.H.toFixed(3), depth_in: c.depth, stock_in: c.stock, shape: S.shape, wood: S.wood, adjustments: { curve: c.curve, flatten: c.flat, detail: c.detail, detail_size: c.dsize, smoothing: c.soften, background: c.bg, cutoff: c.cut, lift: c.lift, invert: !!c.invert, border: c.border, border_slope: c.fade }, depth_from: S.usedAI ? "AI depth" : "photo brightness", crop_px: S.crop.map((v) => Math.round(v)), samples: [S.nx, S.ny] };
+      const settings = { style: S.style, width_in: S.W, height_in: +S.H.toFixed(3), depth_in: c.depth, stock_in: c.stock, shape: S.shape, wood: S.wood, adjustments: { curve: c.curve, flatten: c.flat, detail: c.detail, detail_size: c.dsize, smoothing: c.soften, background: c.bg, cutoff: c.cut, lift: c.lift, invert: !!c.invert, border: c.border, border_slope: c.fade }, frame: { design: S.frame.k, width_in: S.frame.w, height_in: S.frame.h }, depth_from: S.usedAI ? "AI depth" : "photo brightness", crop_px: S.crop.map((v) => Math.round(v)), samples: [S.nx, S.ny] };
       btn.textContent = "Sending…";
       Site.sendOrder({
         subject: `New carving request: ${inch(S.W)} × ${inch(S.H)} ${WOODS[S.wood].label} ${STYLES[S.style].label.toLowerCase()} from ${f.name.trim()}`,
@@ -945,8 +1025,9 @@
           "Project type": "Carving from a photo",
           Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty,
           Size: `${inch(S.W)} wide × ${inch(S.H)} tall`,
+          Frame: S.frame.k === "none" ? "No frame" : `${FRAMES[S.frame.k].label}, ${inch(S.frame.w)} wide, ${inch(S.frame.h)} above the picture, carved from the same board`, "Finished size": fullSize(),
           Wood: WOODS[S.wood].label, Style: STYLES[S.style].label, Shape: SHAPES[S.shape],
-          "Relief depth": `${inch(c.depth)} deep, on a ${inch(c.stock)} board`,
+          "Relief depth": `${inch(c.depth)} deep${c.total > c.depth ? ` (${inch(c.total)} with the frame)` : ""}, on a ${inch(c.stock)} board`,
           "Depth from": S.depthBy === "hd" ? "HD AI (Depth Anything V2 Large) + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo brightness",
           Notes: f.notes.trim(),
           "Files attached": files.map((x) => x.name).join(", "),
@@ -966,7 +1047,9 @@
     const s = $("cv-summary"); if (!s) return;
     const c = cfg();
     s.innerHTML = `
-      <div><span>Size</span><b>${inch(S.W)} × ${inch(S.H)}</b></div>
+      <div><span>${S.frame.k === "none" ? "Size" : "Picture"}</span><b>${inch(S.W)} × ${inch(S.H)}</b></div>
+      <div><span>Frame</span><b>${esc(frameText())}</b></div>
+      ${S.frame.k === "none" ? "" : `<div><span>Finished size</span><b>${fullSize()}</b></div>`}
       <div><span>Wood</span><b>${esc(WOODS[S.wood].label)}</b></div>
       <div><span>Carved depth</span><b>${inch(c.depth)} on a ${inch(c.stock)} board</b></div>
       <div><span>3D from</span><b>${S.Z ? (S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
@@ -981,7 +1064,7 @@
     $("cv-file").textContent = S.imgName ? "✓ " + S.imgName : "";
     updateSummary();
   }
-  /* sliders: drawn again whenever a choice changes which ones apply */
+  /* number boxes: drawn again whenever a choice changes which ones apply */
   let adjTimer = 0;
   function renderAdj() {
     const box = $("cv-adj"); if (!box) return;
@@ -990,15 +1073,16 @@
     const extra = `
       ${c.src === "photo" ? `<div class="adj-group"><div class="adj-label">Raise</div><div class="chips">${chip("invert", "light", "Light areas", !c.invert)}${chip("invert", "dark", "Dark areas", !!c.invert)}</div></div>` : ""}
       <div class="adj-group"><div class="adj-label">Background</div><div class="chips">${chip("bg", "keep", "Keep background", c.bg !== "floor")}${chip("bg", "floor", "Remove background", c.bg === "floor")}</div></div>`;
-    box.innerHTML = extra + ADJ.filter((a) => !a.show || a.show(c)).map((a) => `
+    box.innerHTML = extra + `<div class="adj-boxes">` + ADJ.filter((a) => !a.show || a.show(c)).map((a) => `
       <label class="range" title="${esc(a.hint || "")}"><span>${esc(typeof a.label === "function" ? a.label(c) : a.label)}</span><output data-o="${a.k}">${fmt(a, S.adj[a.k])}</output>
-        <input type="range" data-k="${a.k}" min="${a.min}" max="${a.max}" step="${a.step}" value="${S.adj[a.k]}">
-        ${a.hint ? `<small class="adj-hint">${esc(a.hint)}</small>` : ""}</label>`).join("");
+        <input type="range" data-k="${a.k}"${a.k === "fine" ? ' data-names="Fast|Fine|Finest (slow)"' : ""} min="${a.min}" max="${a.max}" step="${a.step}" value="${S.adj[a.k]}">
+        ${a.hint ? `<small class="adj-hint">${esc(a.hint)}</small>` : ""}</label>`).join("") + "</div>";
+    Site.numberBoxes(box);
     box.querySelectorAll('input[type="range"]').forEach((inp) => inp.addEventListener("input", () => {
       const a = ADJ.find((x) => x.k === inp.dataset.k), v = parseFloat(inp.value);
       S.adj[a.k] = v;
       if (a.k === "cut") S.adj.cutAuto = false;
-      if (a.k === "depth" && S.adj.stock < v + 0.25) { S.adj.stock = Math.ceil((v + 0.25) * 8) / 8; const s = box.querySelector('[data-k="stock"]'); if (s) { s.value = S.adj.stock; box.querySelector('[data-o="stock"]').textContent = inch(S.adj.stock); } }
+      if (a.k === "depth" && S.adj.stock < v + 0.25) { S.adj.stock = Math.ceil((v + 0.25) * 8) / 8; const s = box.querySelector('[data-k="stock"]'); if (s) { s.value = S.adj.stock; s.dispatchEvent(new Event("sync")); box.querySelector('[data-o="stock"]').textContent = inch(S.adj.stock); } }
       if (a.k === "stock" && v < S.adj.depth + 0.125) { S.adj.stock = Math.ceil((S.adj.depth + 0.125) * 8) / 8; inp.value = S.adj.stock; }
       box.querySelector(`[data-o="${a.k}"]`).textContent = fmt(a, S.adj[a.k]);
       updateSummary();
@@ -1042,11 +1126,15 @@
           <div class="chips" style="margin-top:12px">${Object.entries(SHAPES).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
         </div>
         <div>
-          <h3><i>4</i>Wood</h3>
+          <h3><i>4</i>Frame</h3>
+          <div id="cv-frame"></div>
+        </div>
+        <div>
+          <h3><i>5</i>Wood</h3>
           <div class="chips">${Object.entries(WOODS).map(([k, v]) => chip("wood", k, v.label, k === S.wood, `<span class="swatch" style="background:${v.color}"></span>`)).join("")}</div>
         </div>
         <div>
-          <h3><i>5</i>Depth &amp; relief</h3>
+          <h3><i>6</i>Depth &amp; relief</h3>
           <div class="adj-group">
             <div class="adj-label">3D shape from</div>
             <div class="chips">${chip("src", "hd", "HD AI (best detail)", S.adj.src === "hd")}${chip("src", "ai", "AI on this device", S.adj.src === "ai")}${chip("src", "photo", "Photo light & dark", S.adj.src === "photo")}</div>
@@ -1058,7 +1146,7 @@
         <div class="summary" id="cv-summary"></div>
         <div class="status" id="cv-status"></div>
         <div>
-          <h3><i>6</i>Send it to us</h3>
+          <h3><i>7</i>Send it to us</h3>
           <div style="display:grid;gap:12px">
             <div class="row2">
               <label class="fld">Name *<input id="cv-name" autocomplete="name"></label>
@@ -1078,6 +1166,7 @@
     const f = S.form;
     $("cv-name").value = f.name; $("cv-email").value = f.email; $("cv-phone").value = f.phone; $("cv-qty").value = f.qty; $("cv-notes").value = f.notes;
     paintControls();
+    renderFrame();
     renderAdj();
     setStatus(S.status, S.statusErr);
     $("cv-reset-adj").addEventListener("click", () => { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; paintControls(); renderAdj(); rebuild(true); });
@@ -1108,7 +1197,7 @@
       let w = parseFloat($("cv-w").value), h = parseFloat($("cv-h").value);
       if (!(w >= 3)) w = 3; if (!(h >= 3)) h = 3; w = Math.min(60, w); h = Math.min(60, h);
       if (S.lock && S.img) { const ar = S.img.height / S.img.width; if (which === "w") h = Math.round(w * ar * 4) / 4; else w = Math.round(h / ar * 4) / 4; }
-      S.W = w; S.H = h; paintControls(); rebuild(false);
+      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); rebuild(false);
     };
     $("cv-w").addEventListener("change", () => sizeChange("w"));
     $("cv-h").addEventListener("change", () => sizeChange("h"));

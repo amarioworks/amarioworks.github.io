@@ -543,3 +543,39 @@ input::placeholder, textarea::placeholder { text-transform: uppercase; }
 .arrange.cut { box-shadow: none; outline: 1.5px dashed var(--line-2); outline-offset: 4px; border-radius: 4px; }
 .join-note { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink); }
 .join-note.ok { background: color-mix(in srgb, #3f8f4f 18%, transparent); }
+/* ---------- number boxes and frames ---------- */
+.range.boxed { grid-template-columns: minmax(0, 1fr) auto; }
+.range.boxed .adj-hint { grid-column: 1 / -1; font-weight: 400; }
+.numbox { display: inline-flex; align-items: center; width: 104px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--paper); overflow: hidden; }
+.numbox:focus-within, .numbox-sel:focus { border-color: var(--accent); outline: none; }
+.range.boxed .numbox input { grid-column: auto; flex: 1; min-width: 0; width: 100%; height: 40px; border: 0; outline: 0; background: none; padding: 0 4px 0 12px; font: 600 14px var(--sans); color: var(--ink); -moz-appearance: textfield; }
+.numbox input::-webkit-outer-spin-button, .numbox input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.numbox i { font-style: normal; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 11px 0 2px; text-transform: none; }
+.numbox-sel { height: 42px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--paper); color: var(--ink); padding: 0 10px; font: 600 14px var(--sans); }
+.range [hidden] { display: none !important; }
+.adj-boxes { display: grid; gap: 14px; }
+.frame-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px; }
+.frame-opt { display: grid; gap: 6px; justify-items: center; padding: 6px 6px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink-2); font: 600 12px var(--sans); cursor: pointer; }
+.frame-opt img { width: 100%; aspect-ratio: 1; border-radius: 8px; display: block; }
+.frame-opt:hover { border-color: var(--line-2); color: var(--ink); }
+.frame-opt.on { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* ---------- our work beside the headline ---------- */
+.hero { min-height: 0; align-items: center; }
+.hero-inner { padding-top: clamp(28px, 4vw, 56px); padding-bottom: clamp(28px, 4vw, 56px); display: grid; grid-template-columns: minmax(0, .82fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
+.hero h1 { font-size: clamp(30px, 4.6vw, 66px); }
+.hero-tags { margin-top: 30px; padding-top: 18px; }
+.hero-work { padding: 14px; border-radius: 20px; background: var(--glass); border: 1px solid var(--line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.hero-work-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 2px 4px 12px; font-size: 14px; }
+.hero-work-head b { font: 600 17px var(--serif); }
+.hero-work-head a { color: var(--accent); font-weight: 600; text-decoration: none; font-size: 13px; }
+.feats { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; grid-auto-rows: clamp(104px, 11.5vw, 160px); }
+.feats .feat { border-radius: 12px; }
+.feats .feat:first-child { grid-column: 1 / -1; grid-row: span 1; }
+.feats.n1 { grid-auto-rows: clamp(260px, 32vw, 460px); }
+.feats.n2 .feat:first-child, .feats.n4 .feat:first-child { grid-column: auto; }
+.feats.n2 { grid-auto-rows: clamp(240px, 28vw, 400px); } .feats.n4, .feats.n3 { grid-auto-rows: clamp(140px, 17vw, 240px); }
+.feats.many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.feats.many .feat:first-child { grid-column: span 2; grid-row: span 2; }
+.feats.n7 .feat:last-child { grid-column: 1 / -1; } .feats.n8 .feat:last-child { grid-column: span 2; }
+.feats .feat-cap { padding: 26px 12px 9px; }
+@media (max-width: 860px) { .hero-inner { grid-template-columns: minmax(0, 1fr); gap: 26px; } .feats { grid-auto-rows: 30vw; } .feats.n1 { grid-auto-rows: 66vw; } .feats.n2, .feats.n3, .feats.n4 { grid-auto-rows: 40vw; } }
