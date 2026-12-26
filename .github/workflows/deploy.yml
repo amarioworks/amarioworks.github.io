@@ -30,8 +30,21 @@ jobs:
       - name: Copy site files
         run: |
           mkdir -p _site
-          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' --exclude 'README.md' --exclude 'deploy.yml' ./ _site/
+          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' --exclude '.videocache' --exclude 'README.md' --exclude 'deploy.yml' ./ _site/
           touch _site/.nojekyll
+      # videos are turned into small MP4s that play on every phone and computer; finished ones are kept so they are only converted once
+      - id: vids
+        run: |
+          if find . -path ./_site -prune -o -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.m4v' -o -iname '*.webm' \) -print | grep -q .; then
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+            command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          fi
+      - if: steps.vids.outputs.found == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: .videocache
+          key: videos-${{ github.sha }}
+          restore-keys: videos-
       - name: Build gallery
         run: |
           cat > /tmp/build_gallery.py <<'PY'
@@ -41,13 +54,15 @@ jobs:
           Folder layout:  photos/<Category>/<Type>/<photo>.jpg
           Order, cover photos and descriptions come from content.json (set them in edit mode).
           """
-          import json, os, sys
+          import hashlib, json, os, shutil, subprocess, sys
           from pathlib import Path
           from PIL import Image, ImageOps
 
           SRC = Path(".")
           OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "_site")
           EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+          VIDEOS = {".mp4", ".mov", ".m4v", ".webm"}
+          CACHE = Path(".videocache")
           THUMB = 900
 
           content = json.loads((SRC / "content.json").read_text(encoding="utf-8"))
@@ -61,7 +76,40 @@ jobs:
               return wanted + sorted((n for n in names if n not in wanted), key=str.lower)
 
 
+          def video(path: Path):
+              """A web-friendly MP4 (at most 1280 px, any orientation) and a still picture for the tile."""
+              rel = path.as_posix()
+              name = hashlib.sha1(path.read_bytes()).hexdigest()[:16]
+              mp4, still = CACHE / f"{name}.mp4", CACHE / f"{name}.jpg"
+              CACHE.mkdir(exist_ok=True)
+              try:
+                  if not mp4.is_file():
+                      tmp = CACHE / f"{name}.part.mp4"
+                      subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
+                                      "-vf", "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2,fps='min(30,source_fps)',format=yuv420p",
+                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-c:a", "aac", "-b:a", "96k",
+                                      "-movflags", "+faststart", str(tmp)], check=True, stdin=subprocess.DEVNULL)
+                      tmp.replace(mp4)
+                  if not still.is_file():
+                      for at in ("1", "0"):          # one second in, or the first frame of a very short clip
+                          subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", at, "-i", str(mp4), "-frames:v", "1", "-q:v", "3", str(still)], check=False, stdin=subprocess.DEVNULL)
+                          if still.is_file():
+                              break
+                  with Image.open(still) as im:
+                      w, h = im.size
+              except Exception as e:                 # a damaged file must never stop the website from publishing
+                  print("warning: skipped video", rel, e)
+                  return None
+              (OUT / "videos").mkdir(parents=True, exist_ok=True)
+              shutil.copy(mp4, OUT / "videos" / mp4.name)
+              shutil.copy(still, OUT / "videos" / still.name)
+              (OUT / rel).unlink(missing_ok=True)    # the original stays in the repo; visitors get the small one
+              return {"file": path.name, "path": rel, "src": f"videos/{mp4.name}", "thumb": f"videos/{still.name}", "w": w, "h": h, "video": True}
+
+
           def photo(path: Path):
+              if path.suffix.lower() in VIDEOS:
+                  return video(path)
               rel = path.as_posix()
               thumb_rel = "thumbs/" + str(Path(rel).with_suffix(".jpg").as_posix())
               try:
@@ -80,10 +128,10 @@ jobs:
 
 
           def item(cat, name, key, folder: Path):
-              files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTS] if folder.is_dir() else []
+              files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTS | VIDEOS] if folder.is_dir() else []
               by_name = {p.name: p for p in files}
-              photos = [photo(by_name[n]) for n in ordered(list(by_name), order.get(key))]
-              cover_file = covers.get(key) if covers.get(key) in by_name else (photos[0]["file"] if photos else None)
+              photos = [q for q in (photo(by_name[n]) for n in ordered(list(by_name), order.get(key))) if q]
+              cover_file = covers.get(key) if covers.get(key) in {p["file"] for p in photos} else (photos[0]["file"] if photos else None)
               cover = next((p["thumb"] for p in photos if p["file"] == cover_file), None)
               desc = descs.get(key)
               if desc is None and (folder / "description.txt").is_file():
@@ -117,10 +165,10 @@ jobs:
               elif isinstance(o, str): out.add(o)
               return out
           used = site_images(content, set()) | {"hero.jpg", "about.jpg", "logo.png"}
-          loose = [p for p in SRC.iterdir() if p.is_file() and p.suffix.lower() in EXTS and p.name not in used]
+          loose = [p for p in SRC.iterdir() if p.is_file() and p.suffix.lower() in EXTS | VIDEOS and p.name not in used]
           if root.is_dir() or loose:
               rw = item("Recent Work", "Recent Work", "Recent Work/*", root)
-              rw["photos"] += [photo(p) for p in sorted(loose, key=lambda p: p.name.lower())]
+              rw["photos"] += [q for q in (photo(p) for p in sorted(loose, key=lambda p: p.name.lower())) if q]
               if rw["cover"] is None and rw["photos"]:
                   rw["coverFile"] = rw["photos"][0]["file"]; rw["cover"] = rw["photos"][0]["thumb"]
               if rw["photos"]:

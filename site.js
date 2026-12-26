@@ -1,5 +1,6 @@
 /* AMARIOWORKS public site: reads content.json (text) and gallery.json (built from the photos folder). */
 (function () {
+  const VER = ((document.currentScript && document.currentScript.src.match(/[?&]v=(\w+)/)) || [])[1] || "";      // changes with every update, so browsers never mix old and new files
   const Site = window.Site = {
     content: null,
     gallery: { categories: [] },
@@ -21,6 +22,9 @@
 
   Site.findCategory = (name) => Site.gallery.categories.find((c) => c.name === name);
   Site.findItem = (cat, name) => cat && cat.items.find((i) => i.name === name);
+  // folders can hold photos and videos
+  const PLAY = `<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span>`;
+  const countText = (list) => { const v = list.filter((p) => p.video).length, n = list.length - v; return [n ? `${n} photo${n > 1 ? "s" : ""}` : "", v ? `${v} video${v > 1 ? "s" : ""}` : ""].filter(Boolean).join(", "); };
   const photoCount = (cat) => cat.items.reduce((n, i) => n + i.photos.length, 0);
 
   /* text the site needs, for content.json files made before these sections existed */
@@ -31,10 +35,10 @@
     },
     carvePage: {
       title: "Carving designer",
-      text: "Upload a photo, choose a style, size and wood, and turn the 3D preview to see how your carving will look. When it looks right, send it to us. We'll reply with a price and timeline.",
+      text: "Upload a picture or describe your idea, choose the size and wood, and turn the 3D preview to see how your carving will look. When it looks right, send it to us. We'll reply with a price and timeline.",
     },
     orderPage: {
-      title: "Start an order",
+      title: "Custom order",
       text: "Tell us what you'd like made. Add photos, sketches or inspiration pictures so we know exactly what you have in mind. We reply within two business days.",
     },
     quote: {
@@ -76,7 +80,7 @@
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
     if (parts[0] === "work" && parts[1]) return { view: parts[2] ? "item" : "category", cat: parts[1], item: parts[2] };
     if (parts[0] === "work") return { view: "work" };
-    if (parts[0] === "carving") return { view: "carving" };
+    if (parts[0] === "carving") return { view: "carving", mode: parts[1] === "describe" ? "words" : "" };
     if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1] };
     if (parts[0] === "tools") return { view: "tools" };
     if (parts[0] === "plans") return { view: "plans" };
@@ -94,13 +98,13 @@
   // our work, beside the headline: the photos/Homepage folders, or the first photo of each project, or "coming soon" tiles
   function heroWork() {
     const home = Site.homeItems.slice(0, 9), picks = featuredPhotos();
-    const tiles = home.length ? home.map((it, i) => ({ attr: `data-home="${i}"`, src: it.photos[0].thumb, a: it.title, b: it.photos.length > 1 ? it.photos.length + " photos" : "" }))
-      : picks.map((p) => ({ attr: `data-feat="${esc(p.path)}"`, src: p.thumb, a: p.cat === p.item ? p.cat : p.item, b: p.cat === p.item ? "" : p.cat }));
+    const tiles = home.length ? home.map((it, i) => ({ attr: `data-home="${i}"`, src: it.photos[0].thumb, a: it.title, b: it.photos.length > 1 ? countText(it.photos) : "", v: it.photos[0].video, clip: it.photos[0].video ? it.photos[0].src : "", s: it.sample }))
+      : picks.map((p) => ({ attr: `data-feat="${esc(p.path)}"`, src: p.thumb, a: p.cat === p.item ? p.cat : p.item, b: p.cat === p.item ? "" : p.cat, v: p.video }));
     const n = tiles.length || 5;
     return `<div class="hero-work" aria-label="${esc(Site.content.work.title)}">
         <div class="hero-work-head"><b>${esc(Site.content.work.title)}</b><a href="#/work">See all projects <span class="arr">→</span></a></div>
-        <div class="feats n${n}${n > 5 ? " many" : ""}">${tiles.length ? tiles.map((q) => `
-          <a class="feat" href="#/work" ${q.attr}><img src="${esc(Site.img(q.src))}" alt="${esc(q.a)}"><span class="feat-cap"><b>${esc(q.a)}</b>${q.b ? `<i>${esc(q.b)}</i>` : ""}</span></a>`).join("") : Array(5).fill(`<a class="feat ph" href="#/work">${shopPh}</a>`).join("")}</div>
+        <div class="feats n${n}${n > 5 ? " many" : ""}${tiles.length && tiles[0].clip ? " lead" : ""}">${tiles.length ? tiles.map((q) => `
+          <a class="feat" href="#/work" ${q.attr}>${q.clip ? `<video class="auto" src="${esc(Site.img(q.clip))}" poster="${esc(Site.img(q.src))}" muted loop playsinline preload="auto" aria-label="${esc(q.a)}"></video>` : `<img src="${esc(Site.img(q.src))}" alt="${esc(q.a)}">${q.v ? PLAY : ""}`}<span class="feat-cap"><b>${esc(q.a)}</b>${q.b ? `<i>${esc(q.b)}</i>` : ""}</span></a>`).join("") : Array(5).fill(`<a class="feat ph" href="#/work">${shopPh}</a>`).join("")}</div>
       </div>`;
   }
 
@@ -128,30 +132,17 @@
   function categoryCard(c) {
     return `<a class="card" href="#/work/${enc(c.name)}" data-sort="categories" data-id="${esc(c.name)}">
       <div class="card-img">${c.cover ? `<img src="${esc(Site.img(c.cover))}" alt="" loading="lazy">` : `<div class="card-empty">Photos coming soon</div>`}</div>
-      <div class="card-body"><h3>${esc(c.name)}</h3><span class="card-meta">${photoCount(c) ? photoCount(c) + " photos" : ""}</span></div>
+      <div class="card-body"><h3>${esc(c.name)}</h3><span class="card-meta">${countText(c.items.flatMap((i) => i.photos))}</span></div>
     </a>`;
   }
 
   function itemCard(c, i) {
     return `<a class="card" href="#/work/${enc(c.name)}/${enc(i.name)}" data-sort="items" data-id="${esc(i.name)}">
       <div class="card-img">${i.cover ? `<img src="${esc(Site.img(i.cover))}" alt="" loading="lazy">` : `<div class="card-empty">Photos coming soon</div>`}</div>
-      <div class="card-body"><h3>${esc(i.name)}</h3><span class="card-meta">${i.photos.length ? i.photos.length + " photos" : ""}</span></div>
+      <div class="card-body"><h3>${esc(i.name)}</h3><span class="card-meta">${countText(i.photos)}</span></div>
     </a>`;
   }
 
-  // decorative carved-relief artwork for the carving promo
-  const promoArt = `<svg viewBox="0 0 400 400" aria-hidden="true">
-    <defs>
-      <radialGradient id="pg" cx="35%" cy="25%" r="85%"><stop offset="0" stop-color="#e2a06b"/><stop offset=".55" stop-color="#a4642f"/><stop offset="1" stop-color="#4a2a14"/></radialGradient>
-      <filter id="emb" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur in="SourceAlpha" stdDeviation="3" result="b"/><feSpecularLighting in="b" surfaceScale="6" specularConstant=".9" specularExponent="18" lighting-color="#ffd9b0" result="s"><feDistantLight azimuth="225" elevation="38"/></feSpecularLighting><feComposite in="s" in2="SourceAlpha" operator="in" result="s2"/><feComposite in="SourceGraphic" in2="s2" operator="arithmetic" k1="0" k2="1" k3=".8" k4="0"/></filter>
-    </defs>
-    <rect x="40" y="40" width="320" height="320" rx="22" fill="url(#pg)" filter="url(#emb)"/>
-    <g filter="url(#emb)" fill="#7a4420" opacity=".95">
-      <ellipse cx="200" cy="168" rx="62" ry="74"/>
-      <path d="M96 352c8-64 52-104 104-104s96 40 104 104z"/>
-    </g>
-    <g fill="none" stroke="#f0c08f" stroke-opacity=".25" stroke-width="2"><path d="M60 300 Q200 250 340 300"/><path d="M60 320 Q200 270 340 320"/></g>
-  </svg>`;
 
   const sections = {
     carving: () => `<div class="wrap reveal"><div class="promo">
@@ -159,19 +150,19 @@
           <span class="kicker">New · Try it now</span>
           ${t("carving.title", "h2")}
           ${t("carving.text", "p")}
-          <ol class="promo-steps"><li><b>01</b>Upload any photo</li><li><b>02</b>Choose the size and wood</li><li><b>03</b>Turn the 3D preview, then send it to us</li></ol>
+          <ol class="promo-steps"><li><b>01</b>Upload a photo or describe your idea</li><li><b>02</b>Choose the size and wood</li><li><b>03</b>Turn the 3D preview, then send it to us</li></ol>
           <a class="btn" href="#/carving">Open the carving designer <span class="arr">→</span></a>
         </div>
-        <div class="promo-art">${promoArt}</div>
+        <div class="promo-art"><img src="images/sample-mountain.jpg" alt="Mountain scene carved in wood" loading="lazy"></div>
       </div></div>`,
     instagram: () => {
       const s = Site.content.site;
       const handle = (s.instagram || "").replace(/^@/, "").trim();
       const url = `https://www.instagram.com/${enc(handle)}/`;
-      const placeholder = !s.instagramFeed && (Site.edit || window.__SITE_DATA__);
+      const placeholder = !s.instagramFeed, IG = ["plane", "dovetails", "medallion", "woods", "slat", "catch-tray"];
       return `<div class="wrap reveal">
         <div class="section-head"><div><span class="kicker">@${esc(handle)}</span>${t("instagram.title", "h2")}</div>${t("instagram.text", "p")}</div>
-        <div class="ig-grid" id="ig-grid">${placeholder ? Array.from({ length: 6 }, (_, n) => `<a class="ig-tile ig-ph" href="${url}" target="_blank" rel="noopener">${n === 0 ? "Your latest posts will show here" : ""}</a>`).join("") : ""}</div>
+        <div class="ig-grid" id="ig-grid">${placeholder ? IG.map((n) => `<a class="ig-tile" href="${url}" target="_blank" rel="noopener" aria-label="Instagram"><img src="images/sample-${n}.jpg" alt="" loading="lazy"></a>`).join("") : ""}</div>
         ${handle ? `<p class="ig-follow"><a class="btn ghost" href="${url}" target="_blank" rel="noopener">Follow @${esc(handle)} on Instagram</a></p>` : ""}
       </div>`;
     },
@@ -181,7 +172,7 @@
       </div>`,
     process: () => `<div class="wrap reveal">
         <div class="section-head"><div><span class="kicker">Process</span>${t("process.title", "h2")}</div></div>
-        <ol class="steps">${Site.content.process.steps.map((s, n) => `<li class="step" data-step="${n}">
+        <ol class="steps">${Site.content.process.steps.map((s, n) => `<li class="step" data-step="${n}"><div class="step-img"><img src="${esc(Site.img(s.image || `images/step-${n + 1}.jpg`))}" alt="" loading="lazy" onerror="this.parentNode.remove()"></div>
           ${t(`process.steps.${n}.title`, "h3")}${t(`process.steps.${n}.text`, "p")}</li>`).join("")}</ol>
         ${slot("steps")}
       </div>`,
@@ -189,7 +180,7 @@
         <span class="kicker">Let's build it</span>
         ${t("quote.title", "h2")}
         ${t("quote.text", "p")}
-        <div class="hero-actions"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/shop">Visit the shop</a></div>
+        <div class="hero-actions"><a class="btn" href="#/order">Start a custom order <span class="arr">→</span></a><a class="btn ghost" href="#/shop">Visit the shop</a></div>
       </div></div>`,
   };
 
@@ -211,6 +202,7 @@
       <h1>${esc(cat.name)}</h1>
       <p class="desc" data-edit-desc="${esc(cat.key)}">${esc(cat.description)}</p>
       <div class="cards" data-sort-group="items">${cat.items.filter((i) => Site.edit || i.photos.length).map((i) => itemCard(cat, i)).join("")}</div>
+      ${photoCount(cat) ? "" : `<div class="empty-state">Photos of finished work are coming soon.</div>`}
       ${slot("items")}
     </div>`;
   }
@@ -224,7 +216,7 @@
       ${slot("upload")}
       <div class="photos" data-sort-group="photos">${item.photos.map((p, n) => `
         <figure class="photo${p.file === item.coverFile ? " is-cover" : ""}" data-n="${n}" data-sort="photos" data-id="${esc(p.file)}">
-          <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(item.name)}" loading="lazy">
+          <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(item.name)}" loading="lazy">${p.video ? PLAY : ""}
         </figure>`).join("")}</div>
       ${item.photos.length ? "" : `<div class="empty-state">No photos here yet.</div>`}
       ${slot("item-tools")}
@@ -234,10 +226,13 @@
   }
 
   /* ---------- order page: pick a category, then a form made for it ---------- */
+  const PICS = { furniture: "table", carving: "mountain", slat: "slat", sign: "house-number", handmade: "tray", repair: "refinish", other: "woods", "#/carving": "mountain", "#/design/slat": "slat", "#/design/sign": "house-number", "#/design/board": "cutting-board", "#/design/furniture": "drawing" };
+  const cardPic = (k) => PICS[k] ? `<span class="oc-img"><img src="images/sample-${PICS[k]}.jpg" alt="" loading="lazy" onerror="this.parentNode.remove()"></span>` : "";
   const ORDER_CATS = [
     { k: "furniture", title: "Furniture, cabinetry & built-ins", text: "Tables, desks, benches, shelving, kitchens, vanities, closets and built-ins.", icon: "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z", link: "#/design/furniture", badge: "Get a drawing",
       fields: [["What is it?", "select", ["Dining table", "Coffee table", "Desk", "Bed", "Bench", "Shelving / bookcase", "Dresser", "Kitchen cabinets", "Bathroom vanity", "Closet", "Built-in / media wall", "Other"]], ["Size", "text", "e.g. 84″ W × 40″ D × 30″ H, or wall length and ceiling height"], ["Wood or color", "text", "Walnut, white oak, painted white, not sure…"], ["Style", "select", ["Not sure yet", "Modern / flat panel", "Shaker", "Traditional / raised panel", "Rustic", "Open shelving"]], ["Finish", "select", ["Not sure yet", "Natural oil / clear", "Stained", "Painted"]]] },
-    { k: "carving", title: "Carving from a photo", text: "Portraits, pets, places and logos. Design it in 3D first.", icon: "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01", link: "#/carving" },
+    { k: "carving", title: "Wood carvings", text: "Portraits, pets, places and logos. Use a photo, or tell us your idea.", icon: "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01", design: "#/carving", alt: "#/carving/describe", fields: [["Size", "text", "e.g. 16″ × 12″"], ["Wood", "text", "Not sure is fine"]] },
+    { k: "slat", title: "Slat walls", text: "Wavy or straight slat walls, cut to fit your room and TV.", icon: "M4 4v16M8 4v16M12 4v16M16 4v16M20 4v16", design: "#/design/slat", fields: [["Wall size", "text", "e.g. 120″ wide × 96″ high"], ["TV size", "text", "e.g. 65 inch, or none"], ["Wood or color", "text", "Not sure is fine"]] },
     { k: "sign", title: "Signs & engraving", text: "Business signs, house numbers, names, plaques and engraved gifts.", icon: "M3 7h18v9H3zM12 16v5M8 11h8", design: "#/design/sign",
       fields: [["Text to carve", "text", "Exactly as it should read"], ["Size", "text", "e.g. 24″ × 8″"], ["Where will it hang?", "select", ["Indoors", "Outdoors"]], ["Wood", "text", "Not sure is fine"]] },
     { k: "handmade", title: "Cutting boards & gifts", text: "Cutting boards, serving trays, boxes and personalized gifts.", icon: "M5 6h11a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2H5zM19 10h2", design: "#/design/board",
@@ -279,13 +274,13 @@
         <div class="order-head">${orderIntro()}</div>
         <h2 class="order-q">What would you like made?</h2>
         <div class="order-cats">${ORDER_CATS.map((c) => c.design ? `
-          <div class="order-cat hot">
+          <div class="order-cat hot">${cardPic(c.k)}
             <span class="oc-icon">${icon(c.icon)}</span>
             <span class="oc-title">${esc(c.title)} <em>Design it</em></span>
             <span class="oc-text">${esc(c.text)}</span>
-            <span class="oc-links"><a class="btn small" href="${c.design}">${c.designLabel || "Design it in 3D →"}</a><a class="oc-alt" href="#/order/${c.k}">or just describe it</a></span>
+            <span class="oc-links"><a class="btn small" href="${c.design}">${c.designLabel || "Design it in 3D →"}</a><a class="oc-alt" href="${c.alt || "#/order/" + c.k}">or just describe it</a></span>
           </div>` : `
-          <a class="order-cat${c.link ? " hot" : ""}" href="${c.link || "#/order/" + c.k}">
+          <a class="order-cat${c.link ? " hot" : ""}" href="${c.link || "#/order/" + c.k}">${cardPic(c.k)}
             <span class="oc-icon">${icon(c.icon)}</span>
             <span class="oc-title">${esc(c.title)}${c.link ? ` <em>${c.badge || "3D preview"}</em>` : ""}</span>
             <span class="oc-text">${esc(c.text)}</span>
@@ -299,7 +294,7 @@
       : `<label>${esc(label)}<input name="${esc(label)}" type="${type}" ${type === "number" ? `min="1" value="${esc(opt)}"` : `placeholder="${esc(opt)}"`}></label>`;
     return `<div class="page wrap fade-in"><div class="split">
       <div class="intro">
-        <nav class="crumbs"><a href="#/order">Start an order</a><span>/</span><span>${esc(cat.title)}</span></nav>
+        <nav class="crumbs"><a href="#/order">Custom order</a><span>/</span><span>${esc(cat.title)}</span></nav>
         <h1>${esc(cat.title)}</h1>
         <p>${esc(cat.text)} Add photos, sketches or inspiration pictures so we know exactly what you have in mind.</p>
         ${contactLines()}
@@ -369,7 +364,7 @@
         <h2><a href="#/work/${enc(g.cat)}">${esc(g.cat)}</a> <span class="cnt">${g.photos.length}</span></h2>
         <div class="photos work-grid">${g.photos.map(([p, i]) => `
           <figure class="photo" data-wn="${i}">
-            <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(p.item)}" loading="lazy">
+            <img src="${esc(Site.img(p.thumb))}" ${p.w ? `width="${p.w}" height="${p.h}"` : ""} alt="${esc(p.item)}" loading="lazy">${p.video ? PLAY : ""}
             <figcaption><span>${esc(p.cat === p.item ? p.cat : p.item)}</span>${p.cat === p.item ? "" : `<a href="#/work/${enc(p.cat)}/${enc(p.item)}">More →</a>`}</figcaption>
           </figure>`).join("")}</div>
       </section>`).join("");
@@ -387,7 +382,7 @@
         <div class="chips" role="tablist">${["All", ...cats.map((c) => c.name)].map((n) => `<button type="button" class="chip${n === workFilter ? " on" : ""}" data-wf="${esc(n)}">${esc(n)}${anyPhotos ? ` <span class="cnt">${n === "All" ? workPhotos().length : photoCount(Site.findCategory(n))}</span>` : ""}</button>`).join("")}</div>
       </div>
       <div id="work-results">${workResults()}</div>
-      <div class="page-cta"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a><a class="btn ghost" href="#/shop">Visit the shop</a></div>
+      <div class="page-cta"><a class="btn" href="#/order">Start a custom order <span class="arr">→</span></a><a class="btn ghost" href="#/shop">Visit the shop</a></div>
     </div>`;
   }
   document.addEventListener("input", (e) => {
@@ -403,7 +398,8 @@
 
   /* ---------- tools page: the designers plus a few handy shop calculators ---------- */
   const TOOL_LINKS = [
-    ["#/carving", "Photo carving designer", "Turn a photo into a 3D carving preview.", "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01"],
+    ["#/carving", "Carving designer", "Upload a picture or describe your idea, and see it as a 3D carving.", "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01"],
+    ["#/design/slat", "Slat wall designer", "Shape a wavy slat wall around your TV and see it in 3D.", "M4 4v16M8 4v16M12 4v16M16 4v16M20 4v16"],
     ["#/design/sign", "Sign designer", "Text, lettering, shape and wood for a carved sign.", "M3 7h18v9H3zM12 16v5M8 11h8"],
     ["#/design/board", "Cutting board designer", "Size, woods, pattern and engraving.", "M5 6h11a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2H5zM19 10h2"],
     ["#/design/furniture", "Furniture & cabinetry drawing request", "Send a description and pictures, get a drawing back to approve.", "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z"],
@@ -421,7 +417,7 @@
       <h1>Design and planning tools</h1>
       <p class="desc">Design a piece in 3D, or use the quick calculators to plan a project before you order.</p>
       <h2 class="order-q">Design in 3D</h2>
-      <div class="order-cats">${TOOL_LINKS.map(([href, title, text, ic]) => `<a class="order-cat hot" href="${href}"><span class="oc-icon">${icon(ic)}</span><span class="oc-title">${esc(title)}</span><span class="oc-text">${esc(text)}</span></a>`).join("")}</div>
+      <div class="order-cats">${TOOL_LINKS.map(([href, title, text, ic]) => `<a class="order-cat hot" href="${href}">${cardPic(href)}<span class="oc-icon">${icon(ic)}</span><span class="oc-title">${esc(title)}</span><span class="oc-text">${esc(text)}</span></a>`).join("")}</div>
       <h2 class="order-q" style="margin-top:44px">Quick calculators</h2>
       <div class="tools-grid">
         <section class="tool-card" id="tool-table">
@@ -441,11 +437,11 @@
         </section>
         <section class="tool-card wide" id="tool-wood">
           <h3>Which wood should I pick?</h3>
-          <div class="wood-table">${WOOD_GUIDE.map(([n, c, look, janka, use]) => `<div class="wood-row"><span class="wood-chip" style="background:${c}"></span><b>${n}</b><span>${look}</span><span class="wood-hard"><i style="width:${Math.round(parseInt(janka.replace(",", "")) / 1450 * 100)}%"></i><em>${janka}</em></span><span>${use}</span></div>`).join("")}</div>
+          <div class="wood-table">${WOOD_GUIDE.map(([n, c, look, janka, use]) => `<div class="wood-row"><span class="wood-chip" style="background:${c} url(images/wood-${n.split(" ").pop().toLowerCase()}.jpg) center / cover"></span><b>${n}</b><span>${look}</span><span class="wood-hard"><i style="width:${Math.round(parseInt(janka.replace(",", "")) / 1450 * 100)}%"></i><em>${janka}</em></span><span>${use}</span></div>`).join("")}</div>
           <p class="tool-note">The bar shows hardness (Janka, in pounds-force). Higher means it resists dents better. Every board is different, so colors vary.</p>
         </section>
       </div>
-      <div class="page-cta"><a class="btn" href="#/order">Start an order <span class="arr">→</span></a></div>
+      <div class="page-cta"><a class="btn" href="#/order">Start a custom order <span class="arr">→</span></a></div>
     </div>`;
   }
   function wireTools() {
@@ -553,7 +549,8 @@
         <div class="shop-img">${p.image ? `<img src="${esc(Site.img(p.image))}" alt="" loading="lazy">` : shopPh}</div>
         <div class="shop-body"><h3>${esc(p.name)}</h3><p>${esc(p.text || "")}</p><span class="shop-price">${paid ? (money(p.price) ? fmtMoney(money(p.price)) : "Price coming soon") : "Free"}</span></div>
       </${p.link ? "a" : "div"}>`;
-    const soon = (paid) => [0, 1, 2].map(() => `<div class="shop-card soon"><div class="shop-img"><div class="shop-ph">${icon("M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7")}<span>Coming soon</span></div></div><div class="shop-body"><h3>${paid ? "Detailed plan" : "Free plan"}</h3><p>${paid ? "Full drawings, cut list and step-by-step instructions." : "A simple project to download and build."}</p><span class="shop-price">${paid ? "Coming soon" : "Free · coming soon"}</span></div></div>`).join("");
+    const SOON = ["step-stool", "planter", "wall-shelf", "desk", "bookcase", "coffee-table"];
+    const soon = (paid) => [0, 1, 2].map((n) => `<div class="shop-card soon"><div class="shop-img"><img src="images/sample-${SOON[n + (paid ? 3 : 0)]}.jpg" alt="" loading="lazy"></div><div class="shop-body"><h3>${paid ? "Detailed plan" : "Free plan"}</h3><p>${paid ? "Full drawings, cut list and step-by-step instructions." : "A simple project to download and build."}</p><span class="shop-price">${paid ? "Coming soon" : "Free · coming soon"}</span></div></div>`).join("");
     return `<div class="page wrap fade-in">
       <span class="kicker">Plans</span>
       <h1>${esc(pl.title)}</h1>
@@ -570,7 +567,7 @@
     return `<div class="wrap thanks fade-in">
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
-      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
+      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "slat-wall" ? "Your slat wall design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
       <div class="hero-actions" style="justify-content:center"><a class="btn" href="#/work">See our work</a><a class="btn ghost" href="#/">Back to home</a></div>
     </div>`;
   }
@@ -578,7 +575,7 @@
   /* ---------- carving page (the designer itself lives in assets/carve.js) ---------- */
   function carvingPage() {
     return `<div class="page wrap fade-in">
-      <span class="kicker">Photo → 3D carving</span>
+      <span class="kicker">Picture or words → 3D carving</span>
       <h1 data-edit="carvePage.title">${esc(Site.content.carvePage.title)}</h1>
       ${t("carvePage.text", "p", "desc")}
       <div id="carve-app"><div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div></div>
@@ -586,6 +583,7 @@
   }
 
   const DESIGN_PAGES = {
+    slat: { kicker: "Design your slat wall", title: "Slat wall designer", slats: true, text: "Set your wall size, add your TV and anything else that's there, then shape the slats into waves, ripples or your own curve, or import a 3D model for them to follow. When it looks right, send it to us for a price." },
     sign: { kicker: "Design your sign", title: "Sign & engraving designer", text: "Type your text, pick the lettering, size, wood and carving style, and see your sign in 3D. Add a logo if you have one. When it looks right, send it to us for a price." },
     furniture: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
     cabinet: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
@@ -594,30 +592,18 @@
   function designPage(r) {
     const d = DESIGN_PAGES[r.kind];
     return `<div class="page wrap fade-in">
-      <nav class="crumbs"><a href="#/order">Start an order</a><span>/</span><span>${esc(d.title)}</span></nav>
+      <nav class="crumbs"><a href="#/order">Custom order</a><span>/</span><span>${esc(d.title)}</span></nav>
       <span class="kicker">${esc(d.kicker)}</span>
       <h1>${esc(d.title)}</h1>
       <p class="desc">${esc(d.text)}</p>
       <div id="design-app" data-kind="${r.kind}"><div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div></div>
     </div>`;
   }
-  let designLoading = null, conceptLoading = null;
-  async function mountDesigner(kind) {
-    const el = document.getElementById("design-app");
-    if (!el) return;
-    try {
-      if (DESIGN_PAGES[kind].concept) {
-        conceptLoading ||= loadScript("concept.js");
-        await conceptLoading;
-        if (document.getElementById("design-app") === el) window.Concept.mount(el, kind);
-        return;
-      }
-      designLoading ||= loadScript("designers.js");
-      await designLoading;
-      if (document.getElementById("design-app") === el) window.Designers.mount(el, kind);
-    } catch (err) {
-      el.innerHTML = `<div class="empty-state">The designer couldn't load (${esc(err.message)}). Please refresh the page.</div>`;
-    }
+  function mountDesigner(kind) {
+    const d = DESIGN_PAGES[kind];
+    if (d.slats) return openTool("design-app", "slats.js", (el) => window.Slats.mount(el));
+    if (d.concept) return openTool("design-app", "concept.js", (el) => window.Concept.mount(el, kind), false);
+    return openTool("design-app", "designers.js", (el) => window.Designers.mount(el, kind));
   }
 
   function notFound() {
@@ -742,17 +728,17 @@
   // hidden, and does the work, so whatever listens to it keeps listening.
   Site.numberBoxes = (root) => {
     for (const r of (root || document).querySelectorAll('.range input[type="range"]:not([data-boxed])')) {
-      r.dataset.boxed = "1"; r.hidden = true;
+      r.dataset.boxed = "1";
       const lab = r.closest(".range"), out = lab.querySelector("output"), txt = out ? out.textContent.trim() : "", names = r.dataset.names ? r.dataset.names.split("|") : null;
       if (out) out.hidden = true;
       lab.classList.add("boxed");
-      const push = (v) => { r.value = v; r.dispatchEvent(new Event("input", { bubbles: true })); };
+      let typing = false; const push = (v) => { typing = true; r.value = v; r.dispatchEvent(new Event("input", { bubbles: true })); typing = false; };
       if (names) {
         const sel = document.createElement("select"); sel.className = "numbox-sel";
         sel.innerHTML = names.map((n, i) => `<option value="${+r.min + i}"${+r.min + i === +r.value ? " selected" : ""}>${esc(n)}</option>`).join("");
-        sel.addEventListener("change", () => push(sel.value)); r.before(sel); continue;
+        sel.addEventListener("change", () => push(sel.value)); r.addEventListener("input", () => { sel.value = r.value; }); r.before(sel); continue;
       }
-      const pct = txt.endsWith("%"), k = pct ? 100 : 1, unit = pct ? "%" : /″$/.test(txt) ? "in" : /×$/.test(txt) ? "×" : "", step = +r.step || 0.01, whole = Number.isInteger(step);
+      const pct = txt.endsWith("%"), k = pct ? 100 : 1, unit = pct || (out && out.dataset.u === "%") ? "%" : out && out.dataset.u === "°" ? "°" : /″$/.test(txt) ? "in" : /×$/.test(txt) ? "×" : "", step = +r.step || 0.01, whole = Number.isInteger(step);
       const tidy = (v) => String(+(v * k).toFixed(pct ? 1 : 3)), wrap = document.createElement("span"), box = document.createElement("input");
       wrap.className = "numbox"; box.type = "number"; box.inputMode = "decimal"; box.min = tidy(+r.min); box.max = tidy(+r.max); box.step = whole ? step : "any";
       box.value = tidy(+r.value); box.title = `${box.min} to ${box.max}${unit ? " " + unit : ""}`; if (+r.min < 0) box.inputMode = "text";
@@ -763,11 +749,23 @@
         if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return; e.preventDefault();
         const v = Math.min(+r.max, Math.max(+r.min, Math.round((+r.value + (e.key === "ArrowUp" ? step : -step)) / step) * step)); push(v); box.value = tidy(v);
       });
+      // dragging the slider snaps to neat steps and fills in the box; typing in the box moves the slider and keeps the exact number
+      r.addEventListener("input", () => { if (typing) return; if (!whole) r.value = +(Math.round(+r.value / step) * step).toFixed(6); box.value = tidy(+r.value); }, true);
       r.addEventListener("sync", () => { box.value = tidy(+r.value); });
       wrap.append(box); if (unit) { const u = document.createElement("i"); u.textContent = unit; wrap.append(u); }
       r.before(wrap);
     }
   };
+  // width and height boxes get a slider too
+  Site.addSliders = (root, ids) => {
+    for (const id of ids) {
+      const box = root.querySelector("#" + id); if (!box || box.dataset.slid) continue; box.dataset.slid = "1";
+      const s = document.createElement("input"); s.type = "range"; s.className = "size-slide"; s.min = box.min; s.max = box.max; s.step = Math.max(0.25, +box.step || 0.5); s.value = box.value; s.setAttribute("aria-label", box.closest("label") ? box.closest("label").textContent.trim() : "Size");
+      s.addEventListener("input", () => { box.value = s.value; }); s.addEventListener("change", () => { box.value = s.value; box.dispatchEvent(new Event("change", { bubbles: true })); });
+      box.addEventListener("change", () => setTimeout(() => (s.value = box.value), 0)); box.after(s);
+    }
+  };
+  Site.syncSliders = (root) => root && root.querySelectorAll(".size-slide").forEach((s) => { s.value = s.previousElementSibling.value; });
   let navCount = 0;   // pages visited since the site opened, so Back never leaves the site
   window.addEventListener("hashchange", () => { navCount = Math.max(0, navCount + 1); });
   document.addEventListener("click", (e) => { if (e.target.closest("#nav-back")) { if (navCount > 0) { navCount -= 2; history.back(); } else location.hash = "#/"; } });
@@ -782,28 +780,41 @@
   Site.loadScript = (src) => loadScript(src);
 
   /* ---------- carving designer loader ---------- */
-  let carveLoading = null;
-  function loadScript(src) {
+  // One loader for every tool: shares downloads, gives up on a stalled one, tries again, and never remembers a failure.
+  const scripts = new Map(), V = VER;
+  function fetchScript(src, ms) {
     return new Promise((ok, fail) => {
-      if ([...document.scripts].some((s) => s.src.endsWith(src))) return ok();
-      Site.loading(true);
-      const s = document.createElement("script"); s.src = src;
-      s.onload = () => { Site.loading(false); ok(); };
-      s.onerror = () => { Site.loading(false); fail(new Error("Couldn't load " + src)); };
-      document.body.appendChild(s);
+      const s = document.createElement("script"), end = (fn, v) => { clearTimeout(t); s.onload = s.onerror = null; fn(v); }, t = setTimeout(() => { s.remove(); end(fail, new Error("it took too long")); }, ms);
+      s.src = src; s.async = true; s.onload = () => end(ok); s.onerror = () => { s.remove(); end(fail, new Error("the connection dropped")); }; document.head.appendChild(s);
     });
   }
-  async function mountCarving() {
-    const el = document.getElementById("carve-app");
-    if (!el) return;
-    try {
-      carveLoading ||= loadScript("carve.js");
-      await carveLoading;
-      if (document.getElementById("carve-app") === el) window.Carve.mount(el);
-    } catch (err) {
-      el.innerHTML = `<div class="empty-state">The carving designer couldn't load (${esc(err.message)}). Please refresh the page.</div>`;
-    }
+  function loadScript(src) {
+    if (scripts.has(src)) return scripts.get(src);
+    const local = !/^https?:/.test(src), url = local && V ? `${src}?v=${V}` : src, tries = [[url, 40000], [local ? `${src}?r=${Date.now()}` : url, 20000], ...(src === "three.min.js" ? [["https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js", 20000]] : [[url, 30000]])];
+    const job = (async () => { Site.loading(true); let last; try {
+      let won = false; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      // the second copy starts after 4 seconds (or right away if the first fails) and whichever arrives first wins
+      const first = fetchScript(...tries[0]).then(() => { won = true; }), second = local ? Promise.race([wait(4000), first.catch(() => {})]).then(() => won ? undefined : fetchScript(...tries[1])) : first;
+      try { await Promise.any([first, second]); won = true; return; } catch (err) { last = (err.errors && err.errors[0]) || err; }
+      await fetchScript(...tries[2]);
+    } catch (err) { throw last || err; } finally { Site.loading(false); } })();
+    scripts.set(src, job); job.catch(() => scripts.delete(src)); return job;
   }
+  Site.loadThree = async () => { if (!window.THREE) await loadScript("three.min.js"); if (!window.THREE) throw new Error("the 3D engine didn't start"); };
+  // open a designer; if anything goes wrong, say so and offer to try again instead of loading forever
+  async function openTool(id, file, go, three = true) {
+    const el = document.getElementById(id); if (!el) return; const here = () => document.getElementById(id) === el, slow = setTimeout(() => { const d = here() && el.querySelector(".viewer-empty div"); if (d && el.querySelector(".spin")) d.innerHTML = `<div class="spin"></div>Still loading. Your connection looks slow…`; }, 6000);
+    try { await Promise.all([loadScript(file), three ? Site.loadThree() : null]); if (here()) await go(el); }
+    catch (err) {
+      console.error(file, err); if (!here()) return; const gl = /webgl/i.test(err.message);
+      el.innerHTML = `<div class="empty-state"><p style="margin:0 0 14px">${gl ? "This browser has 3D graphics turned off, so the designer can't run here. Try another browser or device." : `The designer couldn't load (${esc(err.message)}).`}</p><button type="button" class="btn" data-retry>Try again</button></div>`;
+      el.querySelector("[data-retry]").addEventListener("click", () => { el.innerHTML = `<div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div>`; openTool(id, file, go, three); });
+    } finally { clearTimeout(slow); }
+  }
+  // fetch the 3D engine and tools quietly in the background once a page with links to them is open
+  let warmed = false;
+  Site.warmTools = () => { if (warmed || (navigator.connection && navigator.connection.saveData)) return; warmed = true; const go = () => { for (const f of ["three.min.js", "carve.js", "slats.js", "designers.js"]) { const l = document.createElement("link"); l.rel = "prefetch"; l.as = "script"; l.href = V ? `${f}?v=${V}` : f; document.head.appendChild(l); } }; window.requestIdleCallback ? requestIdleCallback(go, { timeout: 3000 }) : setTimeout(go, 1200); };
+  const mountCarving = (mode) => openTool("carve-app", "carve.js", (el) => window.Carve.mount(el, mode));
 
   /* ---------- render ---------- */
   let lastView = "";
@@ -813,7 +824,7 @@
     let html;
     if (r.view === "home") html = home();
     else if (r.view === "order") html = orderPage(r);
-    else if (r.view === "carving") html = carvingPage();
+    else if (r.view === "carving") html = carvingPage(r);
     else if (r.view === "work") html = workPage();
     else if (r.view === "design") html = designPage(r);
     else if (r.view === "thanks") html = thanksPage(r);
@@ -827,22 +838,26 @@
       html = !cat ? notFound() : r.view === "item" ? (item ? itemPage(cat, item) : notFound()) : categoryPage(cat);
     }
     if (window.Carve && r.view !== "carving") window.Carve.unmount();
+    if (window.Slats) window.Slats.unmount();
     if (window.Designers) window.Designers.unmount();
     if (window.Concept) window.Concept.unmount();
     app.innerHTML = html;
+    // home page clips start by themselves, silently; people who turned animations off get a still picture instead
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) app.querySelectorAll("video.auto").forEach((v) => { v.muted = true; v.play().catch(() => {}); });
     const hn = document.getElementById("hdr-nav"); if (hn) hn.hidden = r.view === "home";
     bindGlobals();
     wireOrderForm();
-    if (r.view === "carving") mountCarving();
+    if (r.view === "carving") mountCarving(r.mode);
     if (r.view === "design") mountDesigner(r.kind);
     if (r.view === "tools") wireTools();
+    if (r.view === "tools" || r.view === "order") Site.warmTools();
     if (r.view === "product") wireProduct(r);
     document.querySelectorAll(".nav a").forEach((a) => {
       const h = a.getAttribute("href").replace(/^#\/?/, "");
       a.classList.toggle("on", !!h && ((h === "work" && (r.view === "category" || r.view === "item")) || h === r.view || h === r.anchor));
     });
-    document.title = r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Start an order · ${Site.content.site.name}` : r.view === "work" ? `Our work · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
-    const viewKey = r.view + (r.cat || "") + (r.item || "");
+    document.title = r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Custom order · ${Site.content.site.name}` : r.view === "work" ? `Our work · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
+    const viewKey = r.view + (r.mode || "") + (r.cat || "") + (r.item || "");
     if (r.view === "home" && r.anchor) document.getElementById(r.anchor)?.scrollIntoView();
     else if (viewKey !== lastView) window.scrollTo(0, 0);
     lastView = viewKey;
@@ -899,7 +914,9 @@
   function showLb(i) {
     lbIndex = (i + lbList.length) % lbList.length;
     const p = lbList[lbIndex];
-    lb.querySelector("img").src = Site.img(p.src);
+    const im = lb.querySelector("img"), vd = lb.querySelector("video");
+    vd.pause(); im.hidden = !!p.video; vd.hidden = !p.video;
+    if (p.video) { vd.poster = Site.img(p.thumb); vd.src = Site.img(p.src); vd.play().catch(() => {}); } else { vd.removeAttribute("src"); im.src = Site.img(p.src); }
     lb.querySelector(".lb-count").textContent = `${lbIndex + 1} / ${lbList.length}`;
   }
   document.addEventListener("click", (e) => {
@@ -918,7 +935,7 @@
     if (!it) return;
     e.preventDefault(); lbList = it.photos; showLb(0); lb.hidden = false; document.body.style.overflow = "hidden";
   });
-  const closeLb = () => { lb.hidden = true; document.body.style.overflow = ""; };
+  const closeLb = () => { lb.querySelector("video").pause(); lb.hidden = true; document.body.style.overflow = ""; };
   lb.querySelector(".lb-close").onclick = closeLb;
   lb.querySelector(".lb-prev").onclick = () => showLb(lbIndex - 1);
   lb.querySelector(".lb-next").onclick = () => showLb(lbIndex + 1);
@@ -930,7 +947,7 @@
     if (e.key === "ArrowRight") showLb(lbIndex + 1);
   });
   let touchX = null;
-  lb.addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+  lb.addEventListener("touchstart", (e) => { touchX = e.target.closest("video") ? null : e.touches[0].clientX; }, { passive: true });
   lb.addEventListener("touchend", (e) => {
     if (touchX == null) return;
     const dx = e.changedTouches[0].clientX - touchX;
@@ -968,13 +985,28 @@
     }
     // photos/Homepage is special: each folder inside it is one featured tile on the home page, titled with the folder's name
     const pretty = (n, file) => { let t = String(n).replace(/^\d+[\s._)-]+/, ""); if (file) t = t.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " "); return t.trim() || String(n); };
+    // pictures with "(sample)" in the file name get a tag, and step aside by themselves once the folder has a real picture
+    for (const c of Site.gallery.categories || []) {
+      for (const i of c.items) {
+        i.photos.forEach((p) => (p.sample = /\(sample\)/i.test(p.path || p.file)));
+        if (!/^home ?page$/i.test(c.name.trim()) && i.photos.some((p) => !p.sample) && i.photos.some((p) => p.sample)) {
+          i.photos = i.photos.filter((p) => !p.sample);
+          if (/\(sample\)/i.test(i.cover || "")) { i.cover = i.photos[0].thumb; i.coverFile = i.photos[0].file; }
+        }
+        i.sample = /\(sample\)/i.test(i.coverFile || "");
+      }
+      const shown = c.items.filter((i) => i.photos.length), real = shown.find((i) => !i.sample);
+      if (/\(sample\)/i.test(c.cover || "") && real) c.cover = real.cover;
+      c.sample = !!shown.length && !real;
+    }
+    const named = (n, photos) => ({ title: n.replace(/\s*\(sample\)\s*/i, " ").trim(), sample: /\(sample\)/i.test(n), photos });   // "(sample)" in the name puts a small tag on the tile
     const hc = (Site.gallery.categories || []).find((c) => /^home ?page$/i.test(c.name.trim()));
     Site.homeItems = [];
     if (hc) {
       Site.gallery.categories = Site.gallery.categories.filter((c) => c !== hc);
       for (const it of hc.items) {
-        if (it.name === hc.name) for (const p of it.photos) Site.homeItems.push({ title: pretty(p.file, true), photos: [p] });
-        else if (it.photos.length) Site.homeItems.push({ title: pretty(it.name), photos: it.photos });
+        if (it.name === hc.name) for (const p of it.photos) Site.homeItems.push(named(pretty(p.file, true), [p]));
+        else if (it.photos.length) Site.homeItems.push(named(pretty(it.name), it.photos));
       }
     }
     Site.content.hidden ||= [];

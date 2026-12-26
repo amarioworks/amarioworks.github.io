@@ -12,9 +12,9 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("aw-theme") === "dark" ? "dark" : "light"; } catch (e) { document.documentElement.dataset.theme = "light"; }</script>
-<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="site.css?v=eb217157">
 </head>
 <body>
   <div id="page-progress" hidden><i></i></div>
@@ -37,7 +37,7 @@
         <a href="#/tools">Tools</a>
         <a href="#/about">About</a>
         <a href="#/process">Process</a>
-        <a class="nav-cta" href="#/order">Start an order</a>
+        <a class="nav-cta" href="#/order">Custom order</a>
       </nav>
     </div>
   </header>
@@ -55,11 +55,12 @@
         <a href="#/work">Our work</a>
         <a href="#/plans">Plans</a>
         <a href="#/carving">Carving designer</a>
+        <a href="#/design/slat">Slat wall designer</a>
         <a href="#/design/sign">Sign designer</a>
         <a href="#/design/board">Cutting board designer</a>
         <a href="#/design/furniture">Furniture &amp; cabinetry: request a drawing</a>
         <a href="#/tools">All tools</a>
-        <a href="#/order">Start an order</a>
+        <a href="#/order">Custom order</a>
       </div>
       <div class="footer-contact">
         <a data-bind-href="mailto" data-bind="site.email"></a>
@@ -75,10 +76,11 @@
     <button class="lb-close" aria-label="Close">×</button>
     <button class="lb-prev" aria-label="Previous">‹</button>
     <img alt="">
+    <video controls playsinline loop preload="metadata" hidden></video>
     <button class="lb-next" aria-label="Next">›</button>
     <div class="lb-count"></div>
   </div>
 
-<script src="site.js"></script>
+<script src="site.js?v=eb217157"></script>
 </body>
 </html>

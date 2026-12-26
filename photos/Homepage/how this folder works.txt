@@ -1,6 +1,6 @@
 This folder controls the featured pictures on the home page.
 
-Make one folder inside here for each item you want to feature, and put its picture(s) in it.
+Make one folder inside here for each item you want to feature, and put its pictures or videos in it.
 The name of the folder is the title shown on the home page. Rename the folder and the title changes.
 The first picture in the folder is the one shown. Clicking it on the website opens all of that folder's pictures.
 
@@ -10,4 +10,9 @@ The number is not shown on the website. The first item is shown largest. Up to 9
 Pictures in this folder only appear on the home page. To also list a picture under All projects,
 put a copy in its category folder under photos.
 
+Videos: MP4 or MOV, up to 25 MB each when uploaded on the GitHub website.
+
 The website ignores this note.
+
+If the first item is a video, it plays by itself on the home page, without sound.
+Folders with (sample) in the name are placeholders. Delete the sample folders when you have your own pictures.

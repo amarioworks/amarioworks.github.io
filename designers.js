@@ -1,7 +1,6 @@
 /* AMARIOWORKS sign & cutting-board designers: design it, see it in 3D, send it by email. */
 (function () {
   const Site = window.Site, esc = Site.esc;
-  const THREE_URL = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js";
   const FONT_CSS = "https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Great+Vibes&family=Oswald:wght@600&family=Playfair+Display:wght@700&family=Roboto+Slab:wght@700&family=Cinzel:wght@700&display=swap";
   const FONTS = {
     classic: { label: "Classic", css: '"Playfair Display", Georgia, serif', w: 700 },
@@ -57,14 +56,6 @@
   }
   function working(on) { const v = $("dz-vbar"); if (v) v.hidden = !on; }
 
-  function loadScript(src) {
-    return new Promise((ok, fail) => {
-      if ([...document.scripts].some((s) => s.src === src)) return ok();
-      const s = document.createElement("script"); s.src = src; s.crossOrigin = "anonymous";
-      s.onload = ok; s.onerror = () => fail(new Error("Couldn't load " + src.split("/").pop()));
-      document.head.appendChild(s);
-    });
-  }
   let fontsReady = null;
   function loadFonts() {
     if (!fontsReady) {
@@ -1029,7 +1020,7 @@
   }
   function rerenderControls() { const c = $("dz-controls"); if (!c) return; c.innerHTML = S.kind === "sign" ? panelSign() : panelBoard(); wireControls(); }
   function wireControls() {
-    const c = $("dz-controls"); Site.numberBoxes(c);
+    const c = $("dz-controls"); Site.numberBoxes(c); Site.addSliders(c, ["dz-w", "dz-h"]);
     c.querySelectorAll("[data-line]").forEach((i) => i.addEventListener("input", () => { S.lines[+i.dataset.line].text = i.value; later(); }));
     c.querySelectorAll("[data-lsize]").forEach((i) => i.addEventListener("change", () => { S.lines[+i.dataset.lsize].size = i.value; later(10); }));
     const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; S[key] = v; rebuild(false); }); };
@@ -1124,8 +1115,7 @@
   window.Designers = {
     async mount(container, kind) {
       el = container; S = STATES[kind] || STATES.sign;
-      try { await loadScript(THREE_URL); }
-      catch (err) { el.innerHTML = `<div class="empty-state">The 3D viewer couldn't load. Check your connection and refresh the page.</div>`; return; }
+      await Site.loadThree();
       if (el !== container) return;
       initGL();
       render();

@@ -2,7 +2,6 @@
    Relief engine adapted from AMARIO PhotoCarve. AI depth: Depth Anything V2 Small (ONNX) running in the browser. */
 (function () {
   const Site = window.Site, esc = Site.esc;
-  const THREE_URL = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js";
   const ORT_VER = "1.20.1";
   const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
   const MODEL_URL_DEFAULT = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx";
@@ -113,19 +112,14 @@
     Z: null, H01: null, nx: 0, ny: 0, dx: 0, usedAI: false, ai: null, crop: null,
     busy: false, job: 0, status: "", statusErr: false,
     form: { name: "", email: "", phone: "", qty: "1", notes: "" },
+    mode: "photo", desc: "", from: null, gen: 0,      // from: how the picture was made when it came from a description ("ai" or "shapes")
   };
+  const IDEAS = ["An elk standing by a mountain lake with pine trees", "A sailing ship on rough seas with a rope border", "Our family tree with roses", "Two horses in a field, with the name Johnson"];
   let el = null, R3 = {}, ro = null;
   const $ = (id) => el && el.querySelector("#" + id);
 
   /* ---------- small helpers ---------- */
-  function loadScript(src) {
-    return new Promise((ok, fail) => {
-      if ([...document.scripts].some((s) => s.src === src)) return ok();
-      const s = document.createElement("script"); s.src = src; s.crossOrigin = "anonymous";
-      s.onload = ok; s.onerror = () => fail(new Error("Couldn't load " + src.split("/").pop()));
-      document.head.appendChild(s);
-    });
-  }
+  const loadScript = Site.loadScript;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const inch = (v) => (Math.round(v * 100) / 100) + "″";
   function setStatus(msg, err) { S.status = msg || ""; S.statusErr = !!err; const s = $("cv-status"); if (s) { s.textContent = S.status; s.classList.toggle("err", S.statusErr); } }
@@ -411,6 +405,19 @@
   }
   const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
 
+  // Takes the grain out of an AI depth map without losing shapes: the quietest areas (cheeks, forehead, plain cloth) show how
+  // strong the grain is, and fine detail is kept only where it clearly rises above that. Zeros are "nothing here" and are ignored.
+  function calm(a, nx, ny, strength = 1) {
+    const n = nx * ny, sc = Math.max(nx, ny) / 640, soft = gauss(a, nx, ny, 1.3 * sc), lo = gauss(a, nx, ny, 6 * sc), sq = new Float32Array(n);
+    for (let k = 0; k < n; k++) { const d = soft[k] - lo[k]; sq[k] = d * d; }
+    const v = gauss(sq, nx, ny, 3.2 * sc), pick = []; for (let k = 0; k < n; k += 7) if (a[k] !== 0) pick.push(Math.max(0, v[k]));
+    if (pick.length < 50) return a;
+    pick.sort((p, q) => p - q);
+    const grain = pick[Math.floor(pick.length * 0.3)] * 3.2 * strength + 1e-9, o = new Float32Array(n);
+    for (let k = 0; k < n; k++) { const e = Math.max(0, v[k]), w = e <= grain ? 0 : (e - grain) / e; o[k] = a[k] === 0 ? 0 : lo[k] + (soft[k] - lo[k]) * w; }
+    return o;
+  }
+
   /* ---------- photo -> height ---------- */
   function cfg() {
     const a = S.adj;
@@ -577,7 +584,7 @@
         if (job !== S.job) return false;
         depth = resample(hd.D, hd.w, hd.h, nx, ny);
         depth = bilateral(depth, nx, ny, hd.tiles ? 0.012 : 0.04);
-        if (hd.FH) { faceFine = resample(hd.FH, hd.w, hd.h, nx, ny); for (let k = 0; k < n; k++) depth[k] += faceFine[k] * 1.25; }
+        if (hd.FH) { faceFine = calm(resample(hd.FH, hd.w, hd.h, nx, ny), nx, ny); for (let k = 0; k < n; k++) depth[k] += faceFine[k] * 1.25; }
         usedAI = true; S.depthBy = "hd";
       } catch (err) {
         console.warn("HD depth unavailable:", err);
@@ -597,7 +604,7 @@
       if (job !== S.job) return false;
       depth = resample(ai.D, ai.w, ai.h, nx, ny);
       for (let p = 0; p < (ai.tiles ? 1 : 2); p++) depth = bilateral(depth, nx, ny, ai.tiles ? 0.015 : 0.05);
-      if (ai.FH) { faceFine = resample(ai.FH, ai.w, ai.h, nx, ny); for (let k = 0; k < n; k++) depth[k] += faceFine[k] * 1.25; }
+      if (ai.FH) { faceFine = calm(resample(ai.FH, ai.w, ai.h, nx, ny), nx, ny); for (let k = 0; k < n; k++) depth[k] += faceFine[k] * 1.25; }
       usedAI = true; S.depthBy = "ai";
     }
     busy("Shaping the relief…", 74); await frame();
@@ -951,7 +958,7 @@
       buildPreview(keepView);
       drawMinis();
       const ci = el && el.querySelector('#cv-adj [data-k="cut"]');
-      if (ci && S.adj.cutAuto !== false) { ci.value = S.adj.cut; const o = el.querySelector('#cv-adj [data-o="cut"]'); if (o) o.textContent = Math.round(S.adj.cut * 100) + "%"; }
+      if (ci && S.adj.cutAuto !== false) { ci.value = S.adj.cut; ci.dispatchEvent(new Event("sync")); const o = el.querySelector('#cv-adj [data-o="cut"]'); if (o) o.textContent = Math.round(S.adj.cut * 100) + "%"; }
       updateSummary();
       const vn = $("cv-vnote");
       if (vn) { vn.hidden = S.adj.src === "photo" || S.usedAI; vn.textContent = window.__SITE_DATA__ ? "Basic version: this preview can't reach the AI. The live website uses the AI for a sculpted relief." : "Basic version: the AI couldn't be reached. Check your connection and try again."; }
@@ -978,8 +985,53 @@
     const off = px.map((v) => Math.hypot(v[0] - mean[0], v[1] - mean[1], v[2] - mean[2])).sort((a, b) => a - b);
     return off[Math.floor(off.length * 0.85)] < 22;   // 85% of the rim within a small distance of its average colour
   }
-  async function openPhoto(file) {
+  /* ---------- describe it: words -> picture -> carving ---------- */
+  const IMG_SPACE = "black-forest-labs/FLUX.1-schnell";
+  async function aiPicture(desc) {      // free online AI; may be busy or unreachable
+    const k = 1024 / Math.max(S.W, S.H), px = (v) => Math.min(1024, Math.max(384, Math.round(v * k / 32) * 32));
+    const prompt = `Bas-relief wood carving panel of ${desc}. Sculpted low relief in one smooth plain light-colored wood, clear rounded forms, crisp edges, front view, soft light from the upper left, whole subject in frame, plain flat background, no paint`;
+    try {
+      const { Client } = await timeout(import(GRADIO_URL), 15000, "The picture AI"), app = await timeout(Client.connect(IMG_SPACE), 20000, "The picture AI");
+      const res = await timeout(app.predict("/infer", { prompt, seed: 0, randomize_seed: true, width: px(S.W), height: px(S.H), num_inference_steps: 4 }), 60000, "The picture AI"), f = res.data && res.data[0], url = f && (f.url || f);
+      if (typeof url !== "string") throw new Error("no picture"); return await (await fetch(url)).blob();
+    } catch (err) { console.warn("First picture AI:", err); }
+    const res = await timeout(fetch(`https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${px(S.W)}&height=${px(S.H)}&nologo=true&seed=${Math.floor(Math.random() * 1e6)}`), 60000, "The second picture AI");   // a second free service, no account needed
+    const blob = await res.blob(); if (!res.ok || !/^image\//.test(blob.type) || blob.size < 5000) throw new Error("no picture"); return blob;
+  }
+  const genNote = (m, err) => { S.genNote = m; S.genErr = !!err; const n = $("cv-gen-note"); if (n) { n.textContent = m; n.classList.toggle("err", !!err); } };
+  async function generate() {
+    const desc = S.desc.trim(); if (desc.length < 3) { $("cv-desc").focus(); genNote("Type what you'd like carved first.", true); return; }
+    const my = ++S.gen, b = $("cv-gen"); b.disabled = true; genNote(""); if ($("cv-empty")) $("cv-empty").hidden = true;
+    try {
+      let blob = null;
+      if (!window.__SITE_DATA__) { busy("Drawing your idea…", 6, 55, 40); await frame(); try { blob = await aiPicture(desc); } catch (err) { console.warn("Picture AI:", err); } }
+      if (my !== S.gen) return;
+      if (blob) { S.from = "ai"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("scene") }; genNote("Drawn by AI from your description. Tap again for a different one."); }
+      else {
+        busy("Building your carving…", 30); await frame(); await loadScript("scene.js");
+        const sc = await window.CarveScene.make(desc, S.W, S.H); if (my !== S.gen) return;
+S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("scene"), src: "photo", depth: 0.5, detail: 0, tex: 0, flat: 0, curve: 1, denoise: 0, soften: 1, bg: "keep", invert: false };
+        if (S.autoFrame && S.frame.k === S.autoFrame && sc.frame !== S.autoFrame) S.frame.k = "none"; S.autoFrame = "";
+        if (sc.frame && S.frame.k === "none") { S.autoFrame = sc.frame; S.frame.k = sc.frame; S.frame.w = Math.max(0.5, Math.round(Math.min(S.W, S.H) * 0.1 * 4) / 4); S.frame.set = true; }
+        genNote(sc.plaque ? "We carved your words for now. Send it, and we'll draw the picture itself for you to approve." : `Quick preview with: ${sc.found.join(", ")}.${sc.missing.length ? ` We'll add this by hand: ${sc.missing.join(", ")}.` : ""} This is a simple version to show the layout. We'll draw the real carving with proper detail for you to approve.`);
+        blob = await new Promise((ok) => sc.canvas.toBlob(ok, "image/png"));
+      }
+      renderAdj(); await openPhoto(new File([blob], "described-carving." + (blob.type.split("/")[1] || "png"), { type: blob.type || "image/png" }), true);
+    } catch (err) { busy(""); genNote(err.message || "Something went wrong. Please try again.", true); }
+    if ($("cv-gen")) $("cv-gen").disabled = false;
+  }
+  function paintMode() {
+    if (!el) return; const w = S.mode === "words";
+    el.querySelectorAll("[data-mode]").forEach((b) => { b.classList.toggle("on", b.dataset.mode === S.mode); b.setAttribute("aria-pressed", b.dataset.mode === S.mode); });
+    $("cv-by-photo").hidden = w; $("cv-by-words").hidden = !w; $("cv-send").disabled = !S.Z && !w;
+    const e = $("cv-empty"); if (e) e.innerHTML = `<div><b>Your carving appears here in 3D</b>${w ? "Describe your idea and tap “Show me the carving”." : "Upload a picture to start."} Then drag to turn it around.</div>`;
+    $("cv-lock").closest("label").hidden = w; $("cv-what").hidden = w;
+    let n = 0; el.querySelectorAll(".panel h3 i").forEach((i) => { if (!i.closest("[hidden]")) i.textContent = ++n; });
+  }
+
+  async function openPhoto(file, made) {
     if (!file) return;
+    if (!made && S.from) { if (S.from === "shapes") { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; } S.from = null; genNote(""); if (el) renderAdj(); }
     if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) { setStatus("Please choose a photo (JPG or PNG).", true); return; }
     try {
       if ($("cv-empty")) $("cv-empty").hidden = true;
@@ -987,7 +1039,7 @@
       const big = await Site.shrinkImage(file, 2000, 0.9);       // working copy
       const small = await Site.shrinkImage(file, 1600, 0.85);    // copy that gets emailed
       S.img = big.canvas; S.imgName = file.name; S.imgId++; S.aiCache = null; S.photoBlob = small.blob;
-      if (S.lock) S.H = Math.round(S.W * big.h / big.w * 4) / 4; renderFrame();
+      if (S.lock && !made) S.H = Math.round(S.W * big.h / big.w * 4) / 4; renderFrame();
       S.plainBg = plainBackground(big.canvas);
       paintControls();
       rebuild(false);
@@ -998,13 +1050,19 @@
   async function send() {
     const f = S.form, note = $("cv-note");
     const say = (m, err) => { note.hidden = !m; note.textContent = m; note.classList.toggle("err", !!err); };
-    if (!S.Z) { say("Upload a photo first.", true); return; }
+    const words = S.mode === "words", desc = S.desc.trim();
+    if (words && !desc) { $("cv-desc").focus(); say("Please describe the carving you'd like.", true); return; }
+    if (!words && !S.Z) { say("Upload a picture first.", true); return; }
     if (!f.name.trim()) { $("cv-name").focus(); say("Please add your name.", true); return; }
     if (!/^\S+@\S+\.\S+$/.test(f.email)) { $("cv-email").focus(); say("Please check your email address.", true); return; }
     const btn = $("cv-send"); btn.disabled = true; btn.textContent = "Preparing files…";
     busy("Preparing your carving to send…", 40, 90, 3); await frame();
     try {
-      const c = cfg();
+      const c = cfg(), ideas = words ? { "In their words": desc, "Preview made by": !S.Z || !S.from ? "No preview" : S.from === "ai" ? "AI picture from the description" : "Simple built-in shapes (layout only, redraw before carving)" } : {};
+      if (words && (!S.Z || !S.from)) {      // a description on its own is enough
+        btn.textContent = "Sending…"; Site.sendOrder({ subject: `Carving idea from ${f.name.trim()}`, thanks: "drawing", fields: { "Project type": "Carving, described in words", ...ideas, Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Size: `${inch(S.W)} wide × ${inch(S.H)} tall`, Frame: frameText(), Wood: WOODS[S.wood].label, Shape: SHAPES[S.shape], Notes: f.notes.trim(), "Next step": "Reply to the customer with a drawing to approve" } });
+        busy(""); return;
+      }
       const [preview, hm] = await Promise.all([snapshot(), heightPng()]);
       const stl = stlBlob();
       const base = (S.imgName.replace(/\.[^.]+$/, "") || "carving").replace(/[^\w-]+/g, "-").slice(0, 40);
@@ -1022,7 +1080,7 @@
         subject: `New carving request: ${inch(S.W)} × ${inch(S.H)} ${WOODS[S.wood].label} ${STYLES[S.style].label.toLowerCase()} from ${f.name.trim()}`,
         thanks: "carving",
         fields: {
-          "Project type": "Carving from a photo",
+          "Project type": words ? "Carving, described in words" : "Carving from a photo", ...ideas,
           Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty,
           Size: `${inch(S.W)} wide × ${inch(S.H)} tall`,
           Frame: S.frame.k === "none" ? "No frame" : `${FRAMES[S.frame.k].label}, ${inch(S.frame.w)} wide, ${inch(S.frame.h)} above the picture, carved from the same board`, "Finished size": fullSize(),
@@ -1052,7 +1110,7 @@
       ${S.frame.k === "none" ? "" : `<div><span>Finished size</span><b>${fullSize()}</b></div>`}
       <div><span>Wood</span><b>${esc(WOODS[S.wood].label)}</b></div>
       <div><span>Carved depth</span><b>${inch(c.depth)} on a ${inch(c.stock)} board</b></div>
-      <div><span>3D from</span><b>${S.Z ? (S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
+      <div><span>3D from</span><b>${S.Z ? (S.from === "shapes" ? "Built-in shapes" : S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
   }
   function paintControls() {
     if (!el) return;
@@ -1060,8 +1118,8 @@
       const g = b.dataset.g, k = b.dataset.k;
       b.classList.toggle("on", (g === "style" && k === S.style) || (g === "wood" && k === S.wood) || (g === "shape" && k === S.shape) || (g === "src" && k === S.adj.src) || (g === "bg" && k === S.adj.bg) || (g === "invert" && (k === "dark") === !!S.adj.invert));
     });
-    $("cv-w").value = S.W; $("cv-h").value = S.H; $("cv-lock").checked = S.lock;
-    $("cv-file").textContent = S.imgName ? "✓ " + S.imgName : "";
+    $("cv-w").value = S.W; $("cv-h").value = S.H; Site.addSliders(el, ["cv-w", "cv-h"]); Site.syncSliders(el); $("cv-lock").checked = S.lock;
+    $("cv-file").textContent = S.imgName && !S.from ? "✓ " + S.imgName : "";
     updateSummary();
   }
   /* number boxes: drawn again whenever a choice changes which ones apply */
@@ -1102,17 +1160,26 @@
           <div class="viewer-tools"><span class="pill views" title="Drag to turn it · scroll or pinch to zoom">${Object.entries(VIEWS).map(([k, v]) => `<button type="button" data-view="${k}">${v[2]}</button>`).join("")}</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
         </div>
         <div class="minis" id="cv-minis" style="grid-template-columns:1fr 1fr" hidden>
-          <figure><canvas id="cv-m-photo"></canvas>Your photo (background removed shows as dark squares)</figure>
+          <figure><canvas id="cv-m-photo"></canvas>Your picture (background removed shows as dark squares)</figure>
           <figure><canvas id="cv-m-depth"></canvas>Depth map (white = high)</figure>
         </div>
       </div>
       <div class="panel">
         <div>
-          <h3><i>1</i>Your photo</h3>
-          <div class="drop" id="cv-drop" role="button" tabindex="0"><b>Choose a photo</b> or drag it here<small>Clear, well-lit photos work best. Faces and pets: close-ups.</small></div>
-          <div class="status" id="cv-file" style="margin-top:8px"></div>
+          <h3><i>1</i>What should we carve?</h3>
+          <div class="seg" role="group" aria-label="How do you want to start?"><button type="button" data-mode="photo">Upload a picture</button><button type="button" data-mode="words">Describe it</button></div>
+          <div id="cv-by-words" hidden>
+            <label class="fld">Describe your carving<textarea id="cv-desc" rows="3" placeholder="Who or what is in it, the background, a border, a name or date…">${esc(S.desc)}</textarea></label>
+            <div class="chips" style="margin:10px 0 12px">${IDEAS.map((t, i) => `<button type="button" class="chip" data-idea="${i}">${esc(t)}</button>`).join("")}</div>
+            <button type="button" class="btn" id="cv-gen">Show me the carving</button>
+            <p class="form-note muted${S.genErr ? " err" : ""}" id="cv-gen-note" style="font-size:13px;margin:10px 0 0">${esc(S.genNote || "")}</p>
+            <small class="adj-hint">Your words go to a free online AI (Hugging Face or Pollinations) that draws the picture. If they're busy, you'll see a simpler preview.</small>
+          </div>
+          <div id="cv-by-photo">
+          <div class="drop" id="cv-drop" role="button" tabindex="0"><b>Choose a picture</b> or drag it here<small>Clear, well-lit photos work best. Faces and pets: close-ups.</small></div>
+          <div class="status" id="cv-file" style="margin-top:8px"></div></div>
         </div>
-        <div>
+        <div id="cv-what">
           <h3><i>2</i>What is it?</h3>
           <div class="chips">${Object.entries(STYLES).map(([k, v]) => chip("style", k, v.label, k === S.style)).join("")}</div>
         </div>
@@ -1158,7 +1225,7 @@
             </div>
             <label class="fld">Notes (optional)<textarea id="cv-notes" placeholder="Names or dates to add, finish, hanging hardware, deadline…"></textarea></label>
             <button class="btn" type="button" id="cv-send"${S.Z ? "" : " disabled"}>Send my carving design <span class="arr">→</span></button>
-            <p class="form-note muted" id="cv-note" style="font-size:13px">We'll email you back with a price and timeline. Your photo, 3D preview and carving file are attached for us automatically.</p>
+            <p class="form-note muted" id="cv-note" style="font-size:13px">We'll email you back with a price and timeline. Your picture or description, the 3D preview and the carving file are attached for us automatically.</p>
           </div>
         </div>
       </div>
@@ -1171,7 +1238,12 @@
     setStatus(S.status, S.statusErr);
     $("cv-reset-adj").addEventListener("click", () => { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; paintControls(); renderAdj(); rebuild(true); });
 
+    paintMode();
     // events
+    el.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode; paintMode(); paintControls(); }));
+    $("cv-desc").addEventListener("input", (e) => (S.desc = e.target.value));
+    el.querySelectorAll("[data-idea]").forEach((b) => b.addEventListener("click", () => { S.desc = $("cv-desc").value = IDEAS[+b.dataset.idea]; generate(); }));
+    $("cv-gen").addEventListener("click", generate);
     const pick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => openPhoto(i.files[0]); i.click(); };
     const drop = $("cv-drop");
     drop.addEventListener("click", pick);
@@ -1196,8 +1268,8 @@
     const sizeChange = (which) => {
       let w = parseFloat($("cv-w").value), h = parseFloat($("cv-h").value);
       if (!(w >= 3)) w = 3; if (!(h >= 3)) h = 3; w = Math.min(60, w); h = Math.min(60, h);
-      if (S.lock && S.img) { const ar = S.img.height / S.img.width; if (which === "w") h = Math.round(w * ar * 4) / 4; else w = Math.round(h / ar * 4) / 4; }
-      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); rebuild(false);
+      if (S.lock && S.img && S.mode !== "words") { const ar = S.img.height / S.img.width; if (which === "w") h = Math.round(w * ar * 4) / 4; else w = Math.round(h / ar * 4) / 4; }
+      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); if (S.mode === "words" && S.from === "shapes") generate(); else rebuild(false);
     };
     $("cv-w").addEventListener("change", () => sizeChange("w"));
     $("cv-h").addEventListener("change", () => sizeChange("h"));
@@ -1211,10 +1283,9 @@
 
   /* ---------- mount / unmount (the page is redrawn when you navigate) ---------- */
   window.Carve = {
-    async mount(container) {
-      el = container;
-      try { await loadScript(THREE_URL); }
-      catch (err) { el.innerHTML = `<div class="empty-state">The 3D viewer couldn't load. Check your connection and refresh the page.</div>`; return; }
+    async mount(container, mode) {
+      el = container; if (mode) S.mode = mode;
+      await Site.loadThree();
       if (el !== container) return;
       initGL();
       render();

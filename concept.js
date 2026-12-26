@@ -425,7 +425,7 @@
   function open3d() {   // the 3D part only loads if someone opens it
     gl3 ||= (async () => {
       const v = $("cz-vbar"); if (v) v.hidden = false;
-      if (!window.THREE) await Site.loadScript("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js");
+      await Site.loadThree();
       initGL();
     })();
     const here = el;
@@ -465,7 +465,7 @@
   }
   function rerender() { const c = $("cz-controls"); if (c) { c.innerHTML = panel(); wireControls(); } }
   function wireControls() {
-    const c = $("cz-controls"); Site.numberBoxes(c);
+    const c = $("cz-controls"); Site.numberBoxes(c); Site.addSliders(c, ["cz-W", "cz-D", "cz-H", "cz-upperH", "cz-totalH", "cz-wBase", "cz-wUpper", "cz-wTall"]);
     c.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
       const g = b.dataset.g, k = b.dataset.k; let refit = false;
       if (g === "piece") {
