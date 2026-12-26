@@ -539,3 +539,7 @@ input::placeholder, textarea::placeholder { text-transform: uppercase; }
 @media (hover: hover) and (pointer: fine) { input, select, textarea { font-size: 14px !important; } }
 @media (hover: none), (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }
 .topbar .nav a[href="#/order"], .topbar .nav a[href="#/order"]:hover { color: var(--accent-ink) !important; }
+/* ---------- letters-only signs ---------- */
+.arrange.cut { box-shadow: none; outline: 1.5px dashed var(--line-2); outline-offset: 4px; border-radius: 4px; }
+.join-note { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ink); }
+.join-note.ok { background: color-mix(in srgb, #3f8f4f 18%, transparent); }
