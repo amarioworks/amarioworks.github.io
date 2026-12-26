@@ -37,7 +37,7 @@
   "about": {
     "title": "About the shop",
     "text": "We're a small woodworking shop that builds everything from cutting boards to full kitchens. Every piece is cut, joined and finished in-house, using hardwoods we select by hand.\n\nWe care about the details you notice years later: tight joinery, smooth edges, and finishes that hold up to daily life.",
-    "image": "about.jpg"
+    "image": "images/about.svg"
   },
   "process": {
     "title": "How it works",
@@ -97,7 +97,7 @@
         "id": "cutting-board",
         "name": "Cutting board",
         "text": "A solid hardwood cutting board, finished with food-safe oil.",
-        "image": "images/sample-cutting-board.jpg",
+        "image": "images/sample-cutting-board.svg",
         "options": [
           "Size: Small 8″ × 12″ | Medium 10″ × 14″ | Large 12″ × 18″ | Extra large 14″ × 20″",
           "Wood: Maple | Walnut | Cherry"
@@ -107,7 +107,7 @@
         "id": "catch-all-tray",
         "name": "Catch-all tray",
         "text": "A carved tray for keys, coins and everyday things.",
-        "image": "images/sample-catch-tray.jpg",
+        "image": "images/sample-catch-tray.svg",
         "options": [
           "Shape: Rectangle | Square | Round | Oval",
           "Size: Small 6″ | Medium 8″ | Large 10″",
@@ -118,7 +118,7 @@
         "id": "serving-board",
         "name": "Serving board",
         "text": "A long board with a handle for bread, cheese and charcuterie.",
-        "image": "images/sample-serving-board.jpg",
+        "image": "images/sample-serving-board.svg",
         "options": [
           "Size: Medium 8″ × 18″ | Large 9″ × 24″",
           "Wood: Maple | Walnut | Cherry"
@@ -128,7 +128,7 @@
         "id": "coasters",
         "name": "Coaster set",
         "text": "Hardwood coasters, sold as a set.",
-        "image": "images/sample-coasters.jpg",
+        "image": "images/sample-coasters.svg",
         "options": [
           "Set: Set of 4 | Set of 6",
           "Shape: Round | Square",

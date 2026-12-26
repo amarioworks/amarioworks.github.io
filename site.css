@@ -757,3 +757,14 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .sl-lv button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .sl-hint { position: absolute; left: 14px; right: 14px; bottom: 8px; margin: 0; text-align: center; font-size: 12px; color: var(--muted); pointer-events: none; }
 @media (max-width: 960px) { .carve-stage .viewer.planning { height: clamp(400px, 58vh, 560px); } .sl-tip { display: none; } }
+
+/* line-drawing placeholders */
+.feat.sketch { background: #f7f1e6; }
+.feat.sketch img { object-fit: contain; padding: 4px 4px 24px; }
+.feats.lead .feat.sketch:first-child img { padding-bottom: 14px; }
+.feat.sketch .feat-cap { background: none; color: #3a2d1e; text-shadow: none; }
+.feat.sketch::after { display: none; }
+.ig-tile { background: #f7f1e6; } .ig-tile img[src$=".svg"] { object-fit: contain; padding: 4px; }
+.product-img, .about-img { background: #f7f1e6; }
+.product-img img[src$=".svg"] { object-fit: contain; padding: 10px; }
+@media (max-width: 560px) { .feat.sketch .feat-cap { padding: 0 9px 7px; } .feat.sketch .feat-cap b { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }

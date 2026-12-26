@@ -103,8 +103,8 @@
     const n = tiles.length || 5;
     return `<div class="hero-work" aria-label="${esc(Site.content.work.title)}">
         <div class="hero-work-head"><b>${esc(Site.content.work.title)}</b><a href="#/work">See all projects <span class="arr">→</span></a></div>
-        <div class="feats n${n}${n > 5 ? " many" : ""}${tiles.length && tiles[0].clip ? " lead" : ""}">${tiles.length ? tiles.map((q) => `
-          <a class="feat" href="#/work" ${q.attr}>${q.clip ? `<video class="auto" src="${esc(Site.img(q.clip))}" poster="${esc(Site.img(q.src))}" muted loop playsinline preload="auto" aria-label="${esc(q.a)}"></video>` : `<img src="${esc(Site.img(q.src))}" alt="${esc(q.a)}">${q.v ? PLAY : ""}`}<span class="feat-cap"><b>${esc(q.a)}</b>${q.b ? `<i>${esc(q.b)}</i>` : ""}</span></a>`).join("") : Array(5).fill(`<a class="feat ph" href="#/work">${shopPh}</a>`).join("")}</div>
+        <div class="feats n${n}${n > 5 ? " many" : ""}${tiles.length && (tiles[0].clip || n === 5) ? " lead" : ""}">${tiles.length ? tiles.map((q) => `
+          <a class="feat${q.s ? " sketch" : ""}" href="#/work" ${q.attr}>${q.clip ? `<video class="auto" src="${esc(Site.img(q.clip))}" poster="${esc(Site.img(q.src))}" muted loop playsinline preload="auto" aria-label="${esc(q.a)}"></video>` : `<img src="${esc(Site.img(q.src))}" alt="${esc(q.a)}">${q.v ? PLAY : ""}`}<span class="feat-cap"><b>${esc(q.a)}</b>${q.b ? `<i>${esc(q.b)}</i>` : ""}</span></a>`).join("") : Array(5).fill(`<a class="feat ph" href="#/work">${shopPh}</a>`).join("")}</div>
       </div>`;
   }
 
@@ -153,7 +153,7 @@
           <ol class="promo-steps"><li><b>01</b>Upload a photo or describe your idea</li><li><b>02</b>Choose the size and wood</li><li><b>03</b>Turn the 3D preview, then send it to us</li></ol>
           <a class="btn" href="#/carving">Open the carving designer <span class="arr">→</span></a>
         </div>
-        <div class="promo-art"><img src="images/sample-mountain.jpg" alt="Mountain scene carved in wood" loading="lazy"></div>
+        <div class="promo-art"><img src="images/sample-mountain.svg" alt="Mountain scene carved in wood" loading="lazy"></div>
       </div></div>`,
     instagram: () => {
       const s = Site.content.site;
@@ -162,7 +162,7 @@
       const placeholder = !s.instagramFeed, IG = ["plane", "dovetails", "medallion", "woods", "slat", "catch-tray"];
       return `<div class="wrap reveal">
         <div class="section-head"><div><span class="kicker">@${esc(handle)}</span>${t("instagram.title", "h2")}</div>${t("instagram.text", "p")}</div>
-        <div class="ig-grid" id="ig-grid">${placeholder ? IG.map((n) => `<a class="ig-tile" href="${url}" target="_blank" rel="noopener" aria-label="Instagram"><img src="images/sample-${n}.jpg" alt="" loading="lazy"></a>`).join("") : ""}</div>
+        <div class="ig-grid" id="ig-grid">${placeholder ? IG.map((n) => `<a class="ig-tile" href="${url}" target="_blank" rel="noopener" aria-label="Instagram"><img src="images/sample-${n}.svg" alt="" loading="lazy"></a>`).join("") : ""}</div>
         ${handle ? `<p class="ig-follow"><a class="btn ghost" href="${url}" target="_blank" rel="noopener">Follow @${esc(handle)} on Instagram</a></p>` : ""}
       </div>`;
     },
@@ -172,7 +172,7 @@
       </div>`,
     process: () => `<div class="wrap reveal">
         <div class="section-head"><div><span class="kicker">Process</span>${t("process.title", "h2")}</div></div>
-        <ol class="steps">${Site.content.process.steps.map((s, n) => `<li class="step" data-step="${n}"><div class="step-img"><img src="${esc(Site.img(s.image || `images/step-${n + 1}.jpg`))}" alt="" loading="lazy" onerror="this.parentNode.remove()"></div>
+        <ol class="steps">${Site.content.process.steps.map((s, n) => `<li class="step" data-step="${n}"><div class="step-img"><img src="${esc(Site.img(s.image || `images/step-${n + 1}.svg`))}" alt="" loading="lazy" onerror="this.parentNode.remove()"></div>
           ${t(`process.steps.${n}.title`, "h3")}${t(`process.steps.${n}.text`, "p")}</li>`).join("")}</ol>
         ${slot("steps")}
       </div>`,
@@ -227,7 +227,7 @@
 
   /* ---------- order page: pick a category, then a form made for it ---------- */
   const PICS = { furniture: "table", carving: "mountain", slat: "slat", sign: "house-number", handmade: "tray", repair: "refinish", other: "woods", "#/carving": "mountain", "#/design/slat": "slat", "#/design/sign": "house-number", "#/design/board": "cutting-board", "#/design/furniture": "drawing" };
-  const cardPic = (k) => PICS[k] ? `<span class="oc-img"><img src="images/sample-${PICS[k]}.jpg" alt="" loading="lazy" onerror="this.parentNode.remove()"></span>` : "";
+  const cardPic = (k) => PICS[k] ? `<span class="oc-img"><img src="images/sample-${PICS[k]}.svg" alt="" loading="lazy" onerror="this.parentNode.remove()"></span>` : "";
   const ORDER_CATS = [
     { k: "furniture", title: "Furniture, cabinetry & built-ins", text: "Tables, desks, benches, shelving, kitchens, vanities, closets and built-ins.", icon: "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z", link: "#/design/furniture", badge: "Get a drawing",
       fields: [["What is it?", "select", ["Dining table", "Coffee table", "Desk", "Bed", "Bench", "Shelving / bookcase", "Dresser", "Kitchen cabinets", "Bathroom vanity", "Closet", "Built-in / media wall", "Other"]], ["Size", "text", "e.g. 84″ W × 40″ D × 30″ H, or wall length and ceiling height"], ["Wood or color", "text", "Walnut, white oak, painted white, not sure…"], ["Style", "select", ["Not sure yet", "Modern / flat panel", "Shaker", "Traditional / raised panel", "Rustic", "Open shelving"]], ["Finish", "select", ["Not sure yet", "Natural oil / clear", "Stained", "Painted"]]] },
@@ -550,7 +550,7 @@
         <div class="shop-body"><h3>${esc(p.name)}</h3><p>${esc(p.text || "")}</p><span class="shop-price">${paid ? (money(p.price) ? fmtMoney(money(p.price)) : "Price coming soon") : "Free"}</span></div>
       </${p.link ? "a" : "div"}>`;
     const SOON = ["step-stool", "planter", "wall-shelf", "desk", "bookcase", "coffee-table"];
-    const soon = (paid) => [0, 1, 2].map((n) => `<div class="shop-card soon"><div class="shop-img"><img src="images/sample-${SOON[n + (paid ? 3 : 0)]}.jpg" alt="" loading="lazy"></div><div class="shop-body"><h3>${paid ? "Detailed plan" : "Free plan"}</h3><p>${paid ? "Full drawings, cut list and step-by-step instructions." : "A simple project to download and build."}</p><span class="shop-price">${paid ? "Coming soon" : "Free · coming soon"}</span></div></div>`).join("");
+    const soon = (paid) => [0, 1, 2].map((n) => `<div class="shop-card soon"><div class="shop-img"><img src="images/sample-${SOON[n + (paid ? 3 : 0)]}.svg" alt="" loading="lazy"></div><div class="shop-body"><h3>${paid ? "Detailed plan" : "Free plan"}</h3><p>${paid ? "Full drawings, cut list and step-by-step instructions." : "A simple project to download and build."}</p><span class="shop-price">${paid ? "Coming soon" : "Free · coming soon"}</span></div></div>`).join("");
     return `<div class="page wrap fade-in">
       <span class="kicker">Plans</span>
       <h1>${esc(pl.title)}</h1>
