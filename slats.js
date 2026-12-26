@@ -182,7 +182,7 @@
   function material(f, vertex) { return new THREE.MeshStandardMaterial({ map: f.tex ? woodTex(f.tex) : null, color: f.tex ? 0xffffff : lin(f.color), roughness: 0.62, vertexColors: !!vertex }); }
   function initGL() {
     if (R.r) return;
-    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+    const r = Site.make3D(() => { R = {}; });
     r.setPixelRatio(Math.min(2, devicePixelRatio)); r.outputEncoding = THREE.sRGBEncoding; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 5, 4000);
     sc.add(new THREE.HemisphereLight(0xfff6ea, 0x8a7a68, 0.62));

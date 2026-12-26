@@ -491,7 +491,7 @@
 
   function initGL() {
     if (R3.r) return;
-    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+    const r = Site.make3D(() => { R3 = {}; });
     r.setPixelRatio(Math.min(2, devicePixelRatio)); r.outputEncoding = THREE.sRGBEncoding;
     const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 1, 0.05, 600); cam.up.set(0, 0, 1);
     sc.add(new THREE.HemisphereLight(0xfff3e4, 0x2a1e16, 0.55));

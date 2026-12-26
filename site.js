@@ -800,20 +800,38 @@
     } catch (err) { throw last || err; } finally { Site.loading(false); } })();
     scripts.set(src, job); job.catch(() => scripts.delete(src)); return job;
   }
-  Site.loadThree = async () => { if (!window.THREE) await loadScript("three.min.js"); if (!window.THREE) throw new Error("the 3D engine didn't start"); };
+  Site.loadThree = async () => { await Promise.all([window.THREE ? null : loadScript("three.min.js"), window.Soft3D ? null : loadScript("soft3d.js")]); if (!window.THREE) throw new Error("the 3D engine didn't start"); };
+  // Start 3D. Asks the browser's graphics first, then again with lighter settings, and otherwise draws it ourselves.
+  let noGL = false;
+  Site.make3D = (reset) => {
+    if (!noGL) {
+      const say = console.error; console.error = () => {};      // the 3D library logs every refusal; we handle it
+      try {
+        for (const o of [{ antialias: true }, { antialias: false, powerPreference: "low-power" }]) {
+          try {
+            const g = new THREE.WebGLRenderer({ preserveDrawingBuffer: true, alpha: true, ...o }), c = g.domElement;
+            c.addEventListener("webglcontextlost", (e) => { e.preventDefault(); setTimeout(() => { if (!g.getContext().isContextLost()) return; noGL = true; reset(); if (c.isConnected) Site.render(); }, 600); });
+            return g;
+          } catch (err) { /* try the next way */ }
+        }
+      } finally { console.error = say; }
+      noGL = true;
+    }
+    return new window.Soft3D();
+  };
   // open a designer; if anything goes wrong, say so and offer to try again instead of loading forever
   async function openTool(id, file, go, three = true) {
     const el = document.getElementById(id); if (!el) return; const here = () => document.getElementById(id) === el, slow = setTimeout(() => { const d = here() && el.querySelector(".viewer-empty div"); if (d && el.querySelector(".spin")) d.innerHTML = `<div class="spin"></div>Still loading. Your connection looks slow…`; }, 6000);
     try { await Promise.all([loadScript(file), three ? Site.loadThree() : null]); if (here()) await go(el); }
     catch (err) {
-      console.error(file, err); if (!here()) return; const gl = /webgl/i.test(err.message);
-      el.innerHTML = `<div class="empty-state"><p style="margin:0 0 14px">${gl ? "This browser has 3D graphics turned off, so the designer can't run here. Try another browser or device." : `The designer couldn't load (${esc(err.message)}).`}</p><button type="button" class="btn" data-retry>Try again</button></div>`;
+      console.error(file, err); if (!here()) return; 
+      el.innerHTML = `<div class="empty-state"><p style="margin:0 0 14px">The designer couldn't load (${esc(err.message)}).</p><button type="button" class="btn" data-retry>Try again</button></div>`;
       el.querySelector("[data-retry]").addEventListener("click", () => { el.innerHTML = `<div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div>`; openTool(id, file, go, three); });
     } finally { clearTimeout(slow); }
   }
   // fetch the 3D engine and tools quietly in the background once a page with links to them is open
   let warmed = false;
-  Site.warmTools = () => { if (warmed || (navigator.connection && navigator.connection.saveData)) return; warmed = true; const go = () => { for (const f of ["three.min.js", "carve.js", "slats.js", "designers.js"]) { const l = document.createElement("link"); l.rel = "prefetch"; l.as = "script"; l.href = V ? `${f}?v=${V}` : f; document.head.appendChild(l); } }; window.requestIdleCallback ? requestIdleCallback(go, { timeout: 3000 }) : setTimeout(go, 1200); };
+  Site.warmTools = () => { if (warmed || (navigator.connection && navigator.connection.saveData)) return; warmed = true; const go = () => { for (const f of ["three.min.js", "soft3d.js", "carve.js", "slats.js", "designers.js"]) { const l = document.createElement("link"); l.rel = "prefetch"; l.as = "script"; l.href = V ? `${f}?v=${V}` : f; document.head.appendChild(l); } }; window.requestIdleCallback ? requestIdleCallback(go, { timeout: 3000 }) : setTimeout(go, 1200); };
   const mountCarving = (mode) => openTool("carve-app", "carve.js", (el) => window.Carve.mount(el, mode));
 
   /* ---------- render ---------- */

@@ -776,7 +776,7 @@
   }
   function initGL() {
     if (R3.r) return;
-    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+    const r = Site.make3D(() => { R3 = {}; });
     r.setPixelRatio(Math.min(2, devicePixelRatio));
     r.outputEncoding = THREE.sRGBEncoding;
     const sc = new THREE.Scene();
