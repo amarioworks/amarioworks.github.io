@@ -258,10 +258,10 @@
     const onWall = (e, z) => aim(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3());
     v.addEventListener("pointerdown", (e) => {
       if (e.target.closest("button")) return; v.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = null;
-      if (pts.size === 1 && R.g) { const hit = aim(e).intersectObjects(R.g.children)[0], m = hit && S.models.slice().reverse().find((q) => modelAt(q, hit.point.x, hit.point.y, q.C) > 0.4); if (hit && !hit.object.userData.item && m) { const p = onWall(e, hit.point.z); if (p) m.auto = false; pickCard("m" + S.models.indexOf(m)); drag = { m, z: hit.point.z, dx: p.x - m.x, dy: p.y - m.y }; } if (hit && hit.object.userData.item) { const it = hit.object.userData.item, p = onWall(e, hit.point.z); if (p) it.auto = false; pickCard("i" + S.items.indexOf(it)); drag = { it, z: hit.point.z, dx: p.x - it.x, dy: p.y - it.y }; } }
+      if (S.grab === "move" && pts.size === 1 && R.g) { const hit = aim(e).intersectObjects(R.g.children)[0], m = hit && S.models.slice().reverse().find((q) => modelAt(q, hit.point.x, hit.point.y, q.C) > 0.4); if (hit && !hit.object.userData.item && m) { const p = onWall(e, hit.point.z); if (p) m.auto = false; pickCard("m" + S.models.indexOf(m)); drag = { m, z: hit.point.z, dx: p.x - m.x, dy: p.y - m.y }; } if (hit && hit.object.userData.item) { const it = hit.object.userData.item, p = onWall(e, hit.point.z); if (p) it.auto = false; pickCard("i" + S.items.indexOf(it)); drag = { it, z: hit.point.z, dx: p.x - it.x, dy: p.y - it.y }; } }
     });
     v.addEventListener("pointermove", (e) => {
-      if (!pts.has(e.pointerId)) { if (e.pointerType === "mouse" && R.g) { const hit = aim(e).intersectObjects(R.g.children.filter((o) => !o.userData.slats))[0]; v.style.cursor = hit && hit.object.userData.item ? "move" : ""; } return; }
+      if (!pts.has(e.pointerId)) { if (S.grab !== "move") v.style.cursor = "grab"; else if (e.pointerType === "mouse" && R.g) { const hit = aim(e).intersectObjects(R.g.children.filter((o) => !o.userData.slats))[0]; v.style.cursor = hit && hit.object.userData.item ? "move" : ""; } return; }
       const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
       if (pts.size === 1 && drag && drag.m) { const p = onWall(e, drag.z), m = drag.m; if (!p) return; m.x = clamp(Math.round((p.x - drag.dx) * 2) / 2, 0, S.W); m.y = clamp(Math.round((p.y - drag.dy) * 2) / 2, 0, S.H); if (Math.abs(m.x - S.W / 2) < 1.5) m.x = S.W / 2; sync(); later(true, 20); }
       else if (pts.size === 1 && drag) { const p = onWall(e, drag.z), it = drag.it; if (!p) return; it.x = clamp(Math.round((p.x - drag.dx) * 2) / 2, 0, Math.max(0, S.W - it.w)); it.y = clamp(Math.round((p.y - drag.dy) * 2) / 2, 0, Math.max(0, S.H - it.h)); const mid = (S.W - it.w) / 2; if (Math.abs(it.x - mid) < 1.5) it.x = r1(mid); sync(); if (!drag.busy) { drag.busy = true; const d = drag; requestAnimationFrame(() => { d.busy = false; rebuild(true); }); } }
@@ -289,7 +289,7 @@
     }
     o.push("0", "ENDSEC", "0", "EOF"); return new Blob([o.join("\r\n") + "\r\n"], { type: "application/dxf" });
   }
-  function shot() { return new Promise((res) => { draw(); const cv = R.r.domElement, o = document.createElement("canvas"), k = Math.min(1, 1600 / cv.width); o.width = cv.width * k; o.height = cv.height * k; const x = o.getContext("2d"); x.fillStyle = "#e9e4da"; x.fillRect(0, 0, o.width, o.height); x.drawImage(cv, 0, 0, o.width, o.height); o.toBlob(res, "image/jpeg", 0.88); }); }
+  function shot() { return new Promise((res) => { draw(); R.r.flush(); const cv = R.r.domElement, o = document.createElement("canvas"), k = Math.min(1, 1600 / cv.width); o.width = cv.width * k; o.height = cv.height * k; const x = o.getContext("2d"); x.fillStyle = "#e9e4da"; x.fillRect(0, 0, o.width, o.height); x.drawImage(cv, 0, 0, o.width, o.height); o.toBlob(res, "image/jpeg", 0.88); }); }
   const itemText = (it) => `${it.name || (it.type === "tv" && it.size ? `${it.size}″ TV` : ITEMS[it.type].label)}: ${inch(it.w)} × ${inch(it.h)}, ${inch(it.x)} from the left, ${inch(it.y)} from the floor, ${it.mode === "cut" ? `slats stop ${inch(S.clear)} around it` : "slats run flat behind it"}`;
   async function send() {
     const f = S.form, note = $("sl-note"), say = (m) => { note.textContent = m; note.classList.add("err"); };
@@ -329,7 +329,7 @@
   }
   function modelPanel() {
     const n = S.models.length;
-    return `<p class="tool-note" style="margin:0 0 12px">Have a 3D model? The slats will follow its shape. Add as many as you like, and drag them on the wall to move them.</p>
+    return `<p class="tool-note" style="margin:0 0 12px">Have a 3D model? The slats will follow its shape. Add as many as you like, then tap “Move” under the 3D view to drag them into place.</p>
       ${n ? `<div style="display:grid;gap:10px;margin-bottom:12px">${S.models.map(modelCard).join("")}</div>` : ""}
       <div class="drop" id="sl-drop" role="button" tabindex="0"><b>${n ? "Add another 3D model" : "Import a 3D model"}</b>: tap to choose, or drag it here<small>STL, OBJ or GLB, up to 80 MB</small></div>
       <div class="chips" style="margin-top:10px"><button type="button" class="chip" data-sample="1">${n ? "+ Add a skull" : "Try it with a skull"}</button>${n > 1 ? `<button type="button" class="chip" data-spread="1">Space shapes evenly</button>` : ""}</div>
@@ -340,7 +340,7 @@
     return `
       <div><h3><i>1</i>Wall size</h3><div class="sl-two">${num("W", "Width (in)", 24, 360, 1)}${num("H", "Height (in)", 24, 144, 1)}</div>
         <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div></div>
-      <div><h3><i>2</i>What's on the wall?</h3><p class="tool-note" style="margin:0 0 12px">Add a TV or anything else the slats need to work around. You can drag it in the 3D view.</p>
+      <div><h3><i>2</i>What's on the wall?</h3><p class="tool-note" style="margin:0 0 12px">Add a TV or anything else the slats need to work around. Tap “Move” under the 3D view to drag it.</p>
         <div style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
         <div class="chips" style="margin-top:12px">${Object.entries(ITEMS).map(([k, t]) => `<button type="button" class="chip" data-add="${k}">+ ${t.label}</button>`).join("")}</div>
         ${S.items.length ? `<div class="sl-two" style="margin-top:12px">${num("clear", "Gap around items (in)", 0, 12, 0.25)}${num("calm", "Flatten near items (in)", 0, 60, 1)}</div>` : ""}</div>
@@ -426,7 +426,7 @@
     el.innerHTML = `<div class="carve"><div class="carve-stage"><div class="viewer" id="sl-view">
         <div class="sl-plan" id="sl-plan" hidden></div>
         <div class="view-tabs" role="group" aria-label="View">${[["3d", "3D"], ["top", "Top view"], ["side", "Side view"]].map(([k, l]) => `<button type="button" data-mode2="${k}">${l}</button>`).join("")}</div>
-        <div class="viewer-tools" id="sl-tools"><span class="pill views">${[["angle", "Angle"], ["front", "Front"], ["side", "Side"]].map(([k, l]) => `<button type="button" data-view="${k}">${l}</button>`).join("")}</span><span class="pill sl-tip">Drag to turn · drag things to move them</span></div></div></div>
+        <div class="viewer-tools" id="sl-tools"><span class="pill views">${[["angle", "Angle"], ["front", "Front"], ["side", "Side"]].map(([k, l]) => `<button type="button" data-view="${k}">${l}</button>`).join("")}</span><span class="pill views" role="group" aria-label="What dragging does"><button type="button" data-grab="turn" title="Drag to turn the wall">Turn</button><button type="button" data-grab="move" title="Drag the TV, shelves and 3D shapes to move them">Move</button></span></div></div></div>
       <div class="panel"><div id="sl-controls" style="display:grid;gap:22px">${panel()}</div><div class="summary" id="sl-summary"></div>
         <div><h3><i>7</i>Send it to us</h3><div style="display:grid;gap:12px">
           <div class="row2"><label class="fld">Name *<input id="sl-name" autocomplete="name" value="${esc(f.name)}"></label><label class="fld">Phone<input id="sl-phone" type="tel" autocomplete="tel" value="${esc(f.phone)}"></label></div>
@@ -437,6 +437,8 @@
     for (const k of ["name", "phone", "email", "notes"]) $("sl-" + k).addEventListener("input", (e) => (f[k] = e.target.value));
     $("sl-send").addEventListener("click", send);
     el.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => view(b.dataset.view)));
+    const grab = (k) => { S.grab = k; drag = null; $("sl-view").style.cursor = k === "move" ? "" : "grab"; el.querySelectorAll("[data-grab]").forEach((b) => { b.classList.toggle("on", b.dataset.grab === k); b.setAttribute("aria-pressed", b.dataset.grab === k); }); };
+    el.querySelectorAll("[data-grab]").forEach((b) => b.addEventListener("click", () => grab(b.dataset.grab))); grab("turn");
     el.querySelectorAll("#sl-view [data-mode2]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode2)));
     const c = $("sl-controls");
     Site.numberBoxes(c); wireDrop(); sync();

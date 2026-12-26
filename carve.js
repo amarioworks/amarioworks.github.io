@@ -112,9 +112,9 @@
     Z: null, H01: null, nx: 0, ny: 0, dx: 0, usedAI: false, ai: null, crop: null,
     busy: false, job: 0, status: "", statusErr: false,
     form: { name: "", email: "", phone: "", qty: "1", notes: "" },
-    mode: "photo", desc: "", from: null, gen: 0,      // from: how the picture was made when it came from a description ("ai" or "shapes")
+    items: [], sel: 0, uid: 0, view: "3d", base: null, addEngraved: false,      // the pieces placed on the board, in carving order
+    from: null,      // "shapes" when the board was started without a photo
   };
-  const IDEAS = ["An elk standing by a mountain lake with pine trees", "A sailing ship on rough seas with a rope border", "Our family tree with roses", "Two horses in a field, with the name Johnson"];
   let el = null, R3 = {}, ro = null;
   const $ = (id) => el && el.querySelector("#" + id);
 
@@ -549,6 +549,145 @@
     return o;
   }
 
+  function ovalEdge(h, c, nx, ny, dx, W, H) {
+    if (!(c.border > 0 || c.fade > 0)) return;
+    const B = Math.max(0, Math.min(c.border, Math.min(W, H) * 0.12)), F = Math.max(1e-6, c.fade);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const X = i * dx, Y = j * dx; let e;
+      if (c.shape === "oval") { const ax = W / 2 - B, ay = H / 2 - B; e = ax <= 0 || ay <= 0 ? -1 : (1 - Math.hypot((X - W / 2) / ax, (Y - H / 2) / ay)) * Math.min(ax, ay); }
+      else e = Math.min(X, W - X, Y, H - Y) - B;
+      const s = smooth(0, F, e), k = j * nx + i; h[k] = 1 - (1 - h[k]) * s;
+    }
+  }
+  // a board made of pieces needs no photo work: scenery straight to height
+  function fromPieces(c) {
+    const W = S.W, dxT = Math.max(W, S.H) / (N_SAMPLES - 1), nx = Math.round(W / dxT) + 1, ny = Math.round(S.H / dxT) + 1, dx = W / (nx - 1), H = (ny - 1) * dx, b = S.base, h = resample(b.Z, b.nx, b.ny, nx, ny);
+    ovalEdge(h, c, nx, ny, dx, W, H); S.depthBy = "shapes"; Object.assign(S, { pic: { h, nx, ny, dx, W, H, mask: null }, crop: null, usedAI: false, ai: null }); putFrame();
+  }
+
+  /* ---------- pieces: anything placed on the board, raised out of it or engraved into it ---------- */
+  const FONT_CSS = "https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Great+Vibes&family=Oswald:wght@600&family=Playfair+Display:wght@700&family=Roboto+Slab:wght@700&family=Cinzel:wght@700&display=swap";
+  const FONTS = { serif: ["Classic", '"Playfair Display", Georgia, serif', 700], roman: ["Roman", 'Cinzel, "Times New Roman", serif', 700], slab: ["Slab", '"Roboto Slab", Rockwell, Georgia, serif', 700], block: ["Bold", '"Bebas Neue", Impact, "Arial Narrow", sans-serif', 400], narrow: ["Narrow", 'Oswald, "Arial Narrow", sans-serif', 600], script: ["Script", '"Great Vibes", "Snell Roundhand", "Brush Script MT", cursive', 400] };
+  let fontJob = null;
+  const loadFonts = () => (fontJob ||= (async () => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = FONT_CSS; await Promise.race([new Promise((r) => { l.onload = l.onerror = r; document.head.appendChild(l); }), sleep(3500)]); await Promise.race([Promise.all(Object.values(FONTS).map((f) => document.fonts.load(`${f[2]} 60px ${f[1]}`).catch(() => null))), sleep(3500)]); })());
+  function inkShape(cv, soft) {      // black on transparent -> cropped height shape
+    const n0 = cv.width, m0 = cv.height, d = cv.getContext("2d").getImageData(0, 0, n0, m0).data; let l = n0, r = -1, t = m0, b = -1;
+    for (let y = 0; y < m0; y++) for (let x = 0; x < n0; x++) if (d[(y * n0 + x) * 4 + 3] > 40) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
+    if (r < 0) return null; l = Math.max(0, l - 3); t = Math.max(0, t - 3); r = Math.min(n0 - 1, r + 3); b = Math.min(m0 - 1, b + 3); const n = r - l + 1, m = b - t + 1, a = new Float32Array(n * m), out = new Uint8Array(n * m);
+    for (let y = 0; y < m; y++) for (let x = 0; x < n; x++) { const v = d[((y + t) * n0 + x + l) * 4 + 3] / 255; a[y * n + x] = v; out[y * n + x] = v < 0.4 ? 1 : 0; }
+    return { H: boxBlur(boxBlur(a, n, m, soft), n, m, soft), out, n, m };
+  }
+  function textShape(text, font) {
+    const f = FONTS[font] || FONTS.serif, lines = text.split("\n"), cv = document.createElement("canvas"), x = cv.getContext("2d"), css = (p) => `${f[2]} ${p}px ${f[1]}`; let px = 170; x.font = css(px); let w = Math.max(...lines.map((l) => x.measureText(l).width)); if (w > 1900) { px *= 1900 / w; w = 1900; }
+    cv.width = Math.ceil(w + px); cv.height = Math.ceil(px * (1.18 * lines.length + 0.8)); x.font = css(px); x.textAlign = "center"; x.textBaseline = "alphabetic"; lines.forEach((l, i) => x.fillText(l, cv.width / 2, px * (1.1 + 1.18 * i))); return inkShape(cv, Math.max(1, Math.round(px / 90)));
+  }
+  function pictureShape(src) {      // a logo or picture: the plain background drops away, light areas stand a little higher
+    const k = Math.min(1, 800 / Math.max(src.width, src.height)), n = Math.round(src.width * k), m = Math.round(src.height * k), cv = document.createElement("canvas"); cv.width = n; cv.height = m; const x = cv.getContext("2d", { willReadFrequently: true }); x.drawImage(src, 0, 0, n, m); const im = x.getImageData(0, 0, n, m), d = im.data, lum = new Float32Array(n * m);
+    let clear = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) clear++; const seen = new Uint8Array(n * m), st = [], c0 = [0, 1, 2].map((c) => (d[c] + d[(n - 1) * 4 + c] + d[(m - 1) * n * 4 + c] + d[(m * n - 1) * 4 + c]) / 4), bg = (i) => Math.hypot(d[i * 4] - c0[0], d[i * 4 + 1] - c0[1], d[i * 4 + 2] - c0[2]) < 48;
+    for (let i = 0; i < n * m; i++) lum[i] = (0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]) / 255;
+    if (clear < n * m * 0.03) { const go = (i) => { if (!seen[i] && bg(i)) { seen[i] = 1; st.push(i); } }; for (let i = 0; i < n; i++) { go(i); go((m - 1) * n + i); } for (let j = 0; j < m; j++) { go(j * n); go(j * n + n - 1); } while (st.length) { const i = st.pop(), a = i % n; if (a) go(i - 1); if (a < n - 1) go(i + 1); if (i >= n) go(i - n); if (i < n * (m - 1)) go(i + n); } for (let i = 0; i < n * m; i++) d[i * 4 + 3] = seen[i] ? 0 : 255; }
+    x.putImageData(im, 0, 0); const g = inkShape(cv, 3); if (!g) return null; levels(lum, 1); const L = boxBlur(lum, n, m, 1); let l = n, t = m; for (let y = 0; y < m; y++) for (let q = 0; q < n; q++) if (d[(y * n + q) * 4 + 3] > 40) { if (q < l) l = q; if (y < t) t = y; } l = Math.max(0, l - 3); t = Math.max(0, t - 3);
+    for (let y = 0; y < g.m; y++) for (let q = 0; q < g.n; q++) g.H[y * g.n + q] *= 0.55 + 0.45 * L[Math.min(m - 1, y + t) * n + Math.min(n - 1, q + l)]; return g;
+  }
+  // smaller copies, so tiny pieces stay smooth
+  const smaller = (g) => (g.half ||= (() => { const n = g.n >> 1, m = g.m >> 1, H = new Float32Array(n * m), out = new Uint8Array(n * m); for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = 2 * j * g.n + 2 * i, b = a + g.n; H[j * n + i] = (g.H[a] + g.H[a + 1] + g.H[b] + g.H[b + 1]) / 4; out[j * n + i] = g.out[a] + g.out[a + 1] + g.out[b] + g.out[b + 1] > 2 ? 1 : 0; } return { H, out, n, m }; })());
+  function compose(h0, nx, ny, W, H, soft) {      // rows run bottom-up, heights 0..1
+    const items = S.items.filter((t) => t.g); if (!items.length) return h0;
+    const h = Float32Array.from(h0), u = Math.min(W, H), dx = W / (nx - 1), up = S.from !== "shapes" && items.some((t) => !t.cut) ? 0.7 : 1, floor = items.some((t) => t.cut) ? 0.3 : 0; if (up < 1 || floor) for (let k = 0; k < h.length; k++) h[k] = floor + (up - floor) * h[k];
+    for (const t of items) {
+      let g = t.g; const hh = t.h * u, ww = hh * g.n / g.m, cx = t.x * W, cy = t.y * H, c = Math.cos(t.rot || 0), s = Math.sin(t.rot || 0), ex = (Math.abs(ww * c) + Math.abs(hh * s)) / 2, ey = (Math.abs(ww * s) + Math.abs(hh * c)) / 2; while (g.m * dx / hh > 2.2 && Math.min(g.n, g.m) > 24) g = smaller(g);
+      const { n, m } = g, i0 = Math.max(0, Math.ceil((cx - ex) / dx)), i1 = Math.min(nx - 1, Math.floor((cx + ex) / dx)), j0 = Math.max(0, Math.ceil((cy - ey) / dx)), j1 = Math.min(ny - 1, Math.floor((cy + ey) / dx)), hi = Math.min(1, t.hi), lo = hi * 0.39, sink = 0.34 * hi;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const X = i * dx - cx, Y = j * dx - cy; let a = (X * c + Y * s) / ww + 0.5; const b = 0.5 - (Y * c - X * s) / hh; if (a < 0 || a > 1 || b < 0 || b > 1) continue; if (t.flip) a = 1 - a;
+        const A = a * (n - 1), B = b * (m - 1), p = Math.min(n - 2, A | 0), q = Math.min(m - 2, B | 0), fa = A - p, fb = B - q, k = q * n + p, v = (g.H[k] * (1 - fa) + g.H[k + 1] * fa) * (1 - fb) + (g.H[k + n] * (1 - fa) + g.H[k + n + 1] * fa) * fb, z = j * nx + i;
+        if (t.cut) { if (v > 0.02) h[z] = Math.max(0, h[z] - sink * Math.min(1, t.text ? v : 0.35 + 0.65 * v) * (t.text || !g.out[Math.round(B) * n + Math.round(A)] ? 1 : 0)); }
+        else if (v >= 0.05 && !g.out[Math.round(B) * n + Math.round(A)]) h[z] = Math.max(h[z] * 0.35 + 0.1, lo + (hi - lo) * v);
+      }
+    }
+    let o = h; for (let p = 0; p < (soft || 0); p++) o = boxBlur(o, nx, ny, 1); return o;
+  }
+  function shapeOf(t) { if (t.text != null) t.g = textShape(t.text || " ", t.font || "serif"); return t; }
+  function addPiece(t) {
+    const u = Math.min(S.W, S.H); t.id = ++S.uid; t.rot ||= 0; t.hi ||= 0.9; t.x ??= 0.5; t.y ??= 0.5; shapeOf(t); if (!t.g) return null;
+    if (t.maxW) { t.h = Math.min(t.h, t.maxW * t.g.m / t.g.n); delete t.maxW; } t.h = Math.min(t.h, 0.96 * S.W / u * t.g.m / t.g.n * 1.05); S.items.push(t); return t;
+  }
+  function blankBoard() { S.from = "shapes"; S.img = null; S.imgName = "carving"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("scene"), ...PIECE_ADJ }; S.base = { Z: new Float32Array(4).fill(0.1), nx: 2, ny: 2 }; renderAdj(); paintControls(); }
+  const PIECE_ADJ = { src: "photo", depth: 0.5, detail: 0, tex: 0, flat: 0, curve: 1, denoise: 0, soften: 1, bg: "keep", invert: false };
+  // after pieces change: the flat view right away, the 3D view as soon as things settle
+  let pieceTimer = 0;
+  function piecesChanged(now) {
+    if (!S.pic) { rebuild(false); return; } S.stale = true; if (S.view === "arrange") { paintArrange(); return; }
+    clearTimeout(pieceTimer); pieceTimer = setTimeout(freshen, now ? 0 : 130);
+  }
+  function freshen() { clearTimeout(pieceTimer); if (!S.stale || !S.pic) return; S.stale = false; putFrame(); buildPreview(true); drawMinis(); }
+
+  /* ---------- arrange: the board seen flat from the front; drag, size and turn the pieces ---------- */
+  const A = { raf: 0, low: null };
+  const picked = () => S.items.find((t) => t.id === S.sel);
+  function setView(v) {
+    if (v === "arrange" && !S.pic) { blankBoard(); rebuild(false).then(() => setView("arrange")); return; }
+    S.view = v; const a = $("cv-ar"); if (!a) return; a.hidden = v !== "arrange"; el.querySelectorAll("[data-vmode]").forEach((b) => { b.classList.toggle("on", b.dataset.vmode === v); b.setAttribute("aria-pressed", b.dataset.vmode === v); }); $("cv-view").classList.toggle("arranging", v === "arrange");
+    if (v === "arrange") { if (!S.sel && S.items.length) S.sel = S.items[S.items.length - 1].id; paintItems(); paintArrange(); } else freshen();
+  }
+  function paintArrange() { if (!A.raf) A.raf = requestAnimationFrame(() => { A.raf = 0; drawArrange(); }); }
+  function drawArrange() {
+    const box = $("cv-ar"); if (!box || box.hidden || !S.pic) return; const cv = $("cv-ar-c"), P0 = S.pic, vw = box.clientWidth, vh = box.clientHeight, narrow = vw < 520, pad = narrow ? 14 : 24, top = 58, fr = S.frame.k === "none" ? 0 : S.frame.w, k = Math.min((vw - 2 * pad) / (P0.W + 2 * fr), (vh - top - pad - (narrow ? 0 : 34)) / (P0.H + 2 * fr)), bw = P0.W * k, bh = P0.H * k;
+    const N = Math.min(R3.r && R3.r.soft ? 460 : 620, Math.round(Math.max(bw, bh))), nx = Math.max(2, Math.round(P0.W >= P0.H ? N : N * P0.W / P0.H)), ny = Math.max(2, Math.round(nx * P0.H / P0.W)); if (!A.low || A.low.src !== P0.h || A.low.nx !== nx || A.low.ny !== ny) A.low = { src: P0.h, nx, ny, h: resample(P0.h, P0.nx, P0.ny, nx, ny, false) };
+    const h = compose(A.low.h, nx, ny, P0.W, P0.H, 0); if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } const x = cv.getContext("2d"), im = x.createImageData(nx, ny), D = im.data, g = nx * 0.036, clay = S.look === "clay", hex = WOODS[S.wood].color, C = clay ? [217, 213, 207] : [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), oval = S.shape === "oval";
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const z = (ny - 1 - j) * nx + i, l = i ? z - 1 : z, r = i < nx - 1 ? z + 1 : z, u = j ? z + nx : z, d = j < ny - 1 ? z - nx : z, gx = (h[r] - h[l]) * g, gy = (h[d] - h[u]) * g, v = Math.max(0.06, (0.66 + 0.5 * gx + 0.6 * gy) / Math.sqrt(gx * gx + gy * gy + 1)) * 1.28 * (0.8 + 0.2 * h[z]), o = (j * nx + i) * 4; D[o] = C[0] * v; D[o + 1] = C[1] * v; D[o + 2] = C[2] * v; D[o + 3] = oval && ((i / nx - 0.5) ** 2 + (j / ny - 0.5) ** 2) > 0.25 ? 60 : 255; }
+    x.putImageData(im, 0, 0); const L = (vw - bw) / 2, T = top + (vh - top - pad - (narrow ? 0 : 34) - bh) / 2; A.g = { L, T, k, W: P0.W, H: P0.H, bw, bh }; cv.style.cssText = `left:${L}px;top:${T}px;width:${bw}px;height:${bh}px;box-shadow:0 0 0 ${Math.max(1, fr * k)}px ${fr ? (clay ? "#c4bfb7" : hex) : "transparent"}, 0 14px 34px rgba(0,0,0,.25)`;
+    const b = $("cv-ar-b"), t = picked(); b.hidden = !t; if (t) { const u = Math.min(P0.W, P0.H) * k, hh = t.h * u, ww = hh * t.g.n / t.g.m; b.style.cssText = `width:${ww}px;height:${hh}px;transform:translate(${L + t.x * bw - ww / 2}px,${T + (1 - t.y) * bh - hh / 2}px) rotate(${-(t.rot || 0)}rad)`; }
+    const e = $("cv-ar-e"); if (e) e.hidden = S.items.length > 0;
+  }
+  function hitPiece(px, py) {      // the topmost piece under the pointer
+    const G = A.g; if (!G) return null; const u = Math.min(G.W, G.H) * G.k, inside = (t, grow) => { const X = px - G.L - t.x * G.bw, Y = -(py - G.T - (1 - t.y) * G.bh), c = Math.cos(t.rot || 0), s = Math.sin(t.rot || 0), hh = t.h * u, ww = hh * t.g.n / t.g.m; let a = (X * c + Y * s) / ww + 0.5; const b = 0.5 - (Y * c - X * s) / hh, gx = grow / ww, gy = grow / hh; if (a < -gx || a > 1 + gx || b < -gy || b > 1 + gy) return 0; if (t.text != null) return 2; if (t.flip) a = 1 - a; return a >= 0 && a <= 1 && b >= 0 && b <= 1 && !t.g.out[Math.round(b * (t.g.m - 1)) * t.g.n + Math.round(a * (t.g.n - 1))] ? 2 : 1; };
+    const L = [...S.items].reverse(); const cur = picked(); return L.find((t) => inside(t, 6) === 2) || (cur && inside(cur, 6) ? cur : null) || L.find((t) => inside(t, 8)) || null;
+  }
+  function wireArrange() {
+    const box = $("cv-ar"); let d = null; const pos = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }, stop = (e) => e.stopPropagation(); box.addEventListener("wheel", (e) => { e.stopPropagation(); const t = picked(); if (!t) return; e.preventDefault(); t.h = clampH(t.h * Math.exp(-e.deltaY * 0.001)); piecesChanged(); syncEditor(); }, { passive: false });
+    const clampH = (v) => Math.min(3, Math.max(0.03, v));
+    box.addEventListener("pointerdown", (e) => { stop(e); const [px, py] = pos(e), h = e.target.closest("[data-h]"), G = A.g; if (!G) return; let t = picked(); if (!h) { const n = hitPiece(px, py); if ((n && n.id) !== S.sel) { S.sel = n ? n.id : 0; paintItems(); } t = n; paintArrange(); if (!t) return; } if (!t) return; box.setPointerCapture(e.pointerId); box.focus({ preventScroll: true }); const cx = G.L + t.x * G.bw, cy = G.T + (1 - t.y) * G.bh; d = { t, k: h ? h.dataset.h : "move", px, py, x: t.x, y: t.y, h: t.h, rot: t.rot || 0, cx, cy, r: Math.hypot(px - cx, py - cy) || 1, a: Math.atan2(py - cy, px - cx) }; });
+    box.addEventListener("pointermove", (e) => { stop(e); const [px, py] = pos(e), G = A.g; if (!d) { if (e.pointerType === "mouse" && !e.target.closest("[data-h]")) box.style.cursor = hitPiece(px, py) ? "move" : "default"; return; } const t = d.t;
+      if (d.k === "move") { let x = d.x + (px - d.px) / G.bw, y = d.y - (py - d.py) / G.bh; if (Math.abs(x - 0.5) * G.bw < 5) x = 0.5; if (Math.abs(y - 0.5) * G.bh < 5) y = 0.5; t.x = Math.min(0.99, Math.max(0.01, x)); t.y = Math.min(0.99, Math.max(0.01, y)); }
+      else if (d.k === "size") t.h = clampH(d.h * Math.hypot(px - d.cx, py - d.cy) / d.r);
+      else { let r = d.rot - (Math.atan2(py - d.cy, px - d.cx) - d.a); r = Math.atan2(Math.sin(r), Math.cos(r)); const q = Math.round(r / (Math.PI / 4)) * Math.PI / 4; t.rot = Math.abs(r - q) < 0.06 ? q : r; }
+      S.stale = true; paintArrange(); syncEditor(); });
+    const up = (e) => { stop(e); if (d) { d = null; piecesChanged(); } }; box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+    box.addEventListener("keydown", (e) => { const t = picked(); if (!t) return; const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (m) { e.preventDefault(); const s = e.shiftKey ? 0.05 : 0.005; t.x += m[0] * s; t.y += m[1] * s; piecesChanged(); syncEditor(); } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); dropPiece(t.id); } });
+  }
+  function dropPiece(id) { const i = S.items.findIndex((t) => t.id === id); if (i < 0) return; S.items.splice(i, 1); if (S.sel === id) S.sel = 0; paintItems(); piecesChanged(true); }
+  const FIELDS = [["size", "Size", 0.25, 60, 0.25, (t) => t.h * Math.min(S.W, S.H) * Math.max(1, t.g.n / t.g.m), (t, v) => { t.h = v / Math.min(S.W, S.H) / Math.max(1, t.g.n / t.g.m); }, (v) => inch(v)], ["rot", "Turn", -180, 180, 1, (t) => (t.rot || 0) * 180 / Math.PI, (t, v) => { t.rot = v * Math.PI / 180; }, (v) => Math.round(v) + "°"], ["hi", (t) => (t.cut ? "How deep" : "How high"), 0.1, 1, 0.01, (t) => Math.min(1, t.hi), (t, v) => { t.hi = v; }, (v) => pct(v)], ["x", "From left", -5, 65, 0.25, (t) => t.x * S.W, (t, v) => { t.x = v / S.W; }, (v) => inch(v)], ["y", "From bottom", -5, 65, 0.25, (t) => t.y * S.H, (t, v) => { t.y = v / S.H; }, (v) => inch(v)]];
+  function syncEditor() { const b = $("cv-items"), t = picked(); if (!b || !t) return; for (const f of FIELDS) { const i = b.querySelector(`[data-pf="${f[0]}"]`); if (i) { i.value = f[5](t); i.dispatchEvent(new Event("sync")); } } }
+  function paintItems() {
+    const b = $("cv-items"); if (!b) return; const t = picked(), lim = (f) => (f[0] === "size" ? [f[2], Math.ceil(Math.max(S.W, S.H) * 1.5)] : f[0] === "x" ? [-Math.ceil(S.W * 0.1), Math.ceil(S.W * 1.1)] : f[0] === "y" ? [-Math.ceil(S.H * 0.1), Math.ceil(S.H * 1.1)] : [f[2], f[3]]);
+    b.innerHTML = !S.items.length ? "" : `<div class="adj-label">On the board (${S.items.length})</div><div class="pc-list">${S.items.map((q) => `<div class="pc${q.id === S.sel ? " on" : ""}"><button type="button" class="pc-n" data-pick="${q.id}">${esc((q.text != null ? "“" + q.text.replace(/\n/g, " ") + "”" : q.name) || "Piece")}<small>${q.cut ? "Engraved" : "Raised"}</small></button><button type="button" class="pc-x" data-drop="${q.id}" aria-label="Remove ${esc(q.name || "piece")}">✕</button></div>`).join("")}</div>
+      ${t ? `<div class="pc-ed">${t.text != null ? `<label class="fld">Text<textarea id="cv-pt" rows="2" style="min-height:0">${esc(t.text)}</textarea></label><label class="fld">Lettering<select id="cv-pf">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}"${k === (t.font || "serif") ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label>` : ""}
+        <div class="seg" role="group" aria-label="Raised or engraved"><button type="button" data-cut="0" class="${t.cut ? "" : "on"}" aria-pressed="${!t.cut}">Raised</button><button type="button" data-cut="1" class="${t.cut ? "on" : ""}" aria-pressed="${!!t.cut}">Engraved</button></div>
+        <div class="adj-boxes">${FIELDS.map((f) => { const [lo, hi] = lim(f), v = f[5](t); return `<label class="range"><span>${typeof f[1] === "function" ? f[1](t) : f[1]}</span><output${f[0] === "rot" ? ' data-u="°"' : ""}>${f[7](v)}</output><input type="range" data-pf="${f[0]}" min="${lo}" max="${hi}" step="${f[4]}" value="${v}"></label>`; }).join("")}</div>
+        <div class="chips"><button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="flip">Mirror</button><button type="button" class="chip" data-do="front">Bring to front</button><button type="button" class="chip" data-do="back">Send to back</button><button type="button" class="chip" data-do="mid">Center</button></div></div>` : ""}`;
+    Site.numberBoxes(b); const n = $("cv-mv"); if (n) n.hidden = !S.items.length;
+  }
+  function wireItems() {
+    const b = $("cv-items"), show = (t) => { S.sel = t ? t.id : 0; paintItems(); if (S.view !== "arrange") setView("arrange"); else paintArrange(); S.stale = true; updateSummary(); };
+    b.addEventListener("click", (e) => { const q = (a) => e.target.closest(`[data-${a}]`), t = picked(); let c; if ((c = q("drop"))) return dropPiece(+c.dataset.drop); if ((c = q("pick"))) { S.sel = +c.dataset.pick; paintItems(); paintArrange(); return; } if (!t) return; if ((c = q("cut"))) { t.cut = c.dataset.cut === "1"; paintItems(); piecesChanged(true); return; } if (!(c = q("do"))) return; const k = c.dataset.do, i = S.items.indexOf(t);
+      if (k === "copy") { const n = { ...t, id: ++S.uid, own: true, x: t.x + 0.05, y: t.y - 0.05 }; S.items.push(n); S.sel = n.id; } else if (k === "flip") t.flip = !t.flip; else if (k === "mid") t.x = t.y = 0.5; else { S.items.splice(i, 1); k === "front" ? S.items.push(t) : S.items.unshift(t); } paintItems(); piecesChanged(true); });
+    b.addEventListener("input", (e) => { const t = picked(); if (!t) return; const f = FIELDS.find((q) => q[0] === e.target.dataset.pf); if (f) { f[6](t, parseFloat(e.target.value)); piecesChanged(); return; } if (e.target.id === "cv-pt") { const w = t.h; t.text = e.target.value; t.name = t.text; const was = t.g; shapeOf(t); if (!t.g) t.g = was; else if (was) t.h = w * (t.g.m / was.m) * Math.min(1, 1); const l = b.querySelector(".pc.on .pc-n"); if (l) l.firstChild.nodeValue = "“" + t.text.replace(/\n/g, " ") + "”"; piecesChanged(); } if (e.target.id === "cv-pf") { t.font = e.target.value; shapeOf(t); piecesChanged(true); } });
+    const note = (m, err) => { const n = $("cv-add-note"); n.hidden = !m; n.textContent = m; n.classList.toggle("err", !!err); };
+    const ready = async () => { if (!S.pic) { blankBoard(); await rebuild(false); } if ($("cv-empty")) $("cv-empty").hidden = true; };
+    const addText = async () => { const v = $("cv-addt").value.trim(); if (!v) { $("cv-addt").focus(); note("Type the text first.", true); return; } note(""); await Promise.all([ready(), loadFonts()]); const t = addPiece({ text: v, name: v, font: "serif", h: 0.16, maxW: 0.8 * S.W / Math.min(S.W, S.H), y: !S.items.length ? 0.5 : [0.14, 0.86, 0.5][S.items.filter((q) => q.text != null).length % 3], hi: S.addEngraved ? 0.6 : 0.85, cut: S.addEngraved, own: true }); $("cv-addt").value = ""; show(t); };
+    // the gallery: every shape shown carved, tap to add it
+    let cat = 0; const thumbs = (S.thumbs ||= {}), thumb = (g) => { const N = 116, cv = document.createElement("canvas"), k = 100 / Math.max(g.n, g.m), w = Math.round(g.n * k), h = Math.round(g.m * k), ox = (N - w) >> 1, oy = (N - h) >> 1, z = new Float32Array(N * N).fill(0.1); while (g.m / h > 2.2) g = smaller(g); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = Math.min(g.m - 1, Math.round(y / h * g.m)) * g.n + Math.min(g.n - 1, Math.round(x / w * g.n)); if (!g.out[q] && g.H[q] > 0.05) z[(y + oy) * N + x + ox] = 0.38 + 0.6 * g.H[q]; } cv.width = cv.height = N; const c = cv.getContext("2d"), im = c.createImageData(N, N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, gx = (z[y * N + Math.min(N - 1, x + 1)] - z[y * N + Math.max(0, x - 1)]) * 5, gy = (z[Math.min(N - 1, y + 1) * N + x] - z[Math.max(0, y - 1) * N + x]) * 5, v = Math.max(0.1, (0.7 + 0.5 * gx + 0.6 * gy) / Math.sqrt(gx * gx + gy * gy + 1)) * 1.25; im.data[i * 4] = 206 * v; im.data[i * 4 + 1] = 164 * v; im.data[i * 4 + 2] = 118 * v; im.data[i * 4 + 3] = 255; } c.putImageData(im, 0, 0); return cv.toDataURL("image/jpeg", 0.85); };
+    const gallery = async () => { const box = $("cv-sh"), LIST = window.CarveShapes.list, my = (gallery.run = (gallery.run || 0) + 1); box.querySelector(".sh-tabs").innerHTML = LIST.map(([k], i) => `<button type="button" class="chip${i === cat ? " on" : ""}" data-sc="${i}">${esc(k)}</button>`).join(""); const grid = box.querySelector(".sh-grid"); grid.innerHTML = LIST[cat][1].map((n) => `<button type="button" data-sn="${esc(n)}">${thumbs[n] ? `<img src="${thumbs[n]}" alt="">` : "<i></i>"}<span>${esc(n)}</span></button>`).join("");
+      for (const b of [...grid.children]) { if (gallery.run !== my || !el) return; const n = b.dataset.sn; if (thumbs[n]) continue; await sleep(0); const g = window.CarveShapes.get(n); if (!g) { b.remove(); continue; } thumbs[n] = thumb(g); b.firstChild.outerHTML = `<img src="${thumbs[n]}" alt="">`; } };
+    $("cv-sh-b").addEventListener("click", async (e) => { const b = e.currentTarget, box = $("cv-sh"); if (!box.hidden) { box.hidden = true; b.setAttribute("aria-expanded", "false"); return; } b.disabled = true; note("Loading shapes…"); try { await loadScript("shapes.js"); await window.CarveShapes.ready(); note(""); box.hidden = false; b.setAttribute("aria-expanded", "true"); gallery(); } catch (err) { note("The shapes couldn't load. Please try again.", true); } finally { b.disabled = false; } });
+    $("cv-sh").addEventListener("click", async (e) => { const t = e.target.closest("[data-sc]"), n = e.target.closest("[data-sn]"); if (t) { cat = +t.dataset.sc; gallery(); return; } if (!n) return; const g = window.CarveShapes.get(n.dataset.sn); if (!g) return; await ready(); const k = S.items.length; show(addPiece({ g, name: n.dataset.sn, h: S.items.length ? 0.45 : 0.7, x: k ? 0.5 + 0.06 * ((k % 5) - 2) : 0.5, own: true })); });
+    const addPicture = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = async () => { const f = i.files[0]; if (!f) return; note(""); try { await ready(); const im = await Site.shrinkImage(f, 900, 0.9), g = pictureShape(im.canvas); if (!g) throw new Error("We couldn't find a shape in that picture."); show(addPiece({ g, name: f.name.replace(/\.[^.]+$/, ""), h: 0.45, hi: 0.85, own: true })); } catch (err) { note(err.message, true); } }; i.click(); };
+    $("cv-addt-b").addEventListener("click", addText); $("cv-addt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addText(); } }); $("cv-addp-b").addEventListener("click", addPicture); $("cv-mv").addEventListener("click", () => { setView("arrange"); $("cv-view").scrollIntoView({ block: "nearest" }); });
+    el.querySelectorAll("[data-addcut]").forEach((q) => q.addEventListener("click", () => { S.addEngraved = q.dataset.addcut === "1"; el.querySelectorAll("[data-addcut]").forEach((z) => { z.classList.toggle("on", z === q); z.setAttribute("aria-pressed", z === q); }); }));
+    el.querySelectorAll("[data-vmode]").forEach((q) => q.addEventListener("click", () => setView(q.dataset.vmode)));
+  }
+  const pieceList = () => S.items.map((t, n) => `${n + 1}. ${t.text != null ? `Text "${t.text.replace(/\n/g, " / ")}" (${(FONTS[t.font] || FONTS.serif)[0]})` : t.name}, ${t.cut ? "engraved" : "raised"} ${pct(Math.min(1, t.hi))}, ${inch(t.h * Math.min(S.W, S.H) * Math.max(1, t.g.n / t.g.m))} long, centre ${inch(t.x * S.W)} from left and ${inch(t.y * S.H)} from bottom${t.rot ? `, turned ${Math.round(t.rot * 180 / Math.PI)}°` : ""}${t.flip ? ", mirrored" : ""}`).join(" | ");
+
   async function heightmap(c, job) {
     const iw = S.img.width, ih = S.img.height;
     const W = S.W, Hin = S.H;
@@ -690,16 +829,7 @@
     } else levels(h, 0.5);
 
     // 7. border / oval frame
-    if (c.border > 0 || c.fade > 0) {
-      const B = Math.max(0, Math.min(c.border, Math.min(W, H) * 0.12)), F = Math.max(1e-6, c.fade);
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const X = i * dx, Y = j * dx; let e;
-        if (c.shape === "oval") { const ax = W / 2 - B, ay = H / 2 - B; e = ax <= 0 || ay <= 0 ? -1 : (1 - Math.hypot((X - W / 2) / ax, (Y - H / 2) / ay)) * Math.min(ax, ay); }
-        else e = Math.min(X, W - X, Y, H - Y) - B;
-        const s = smooth(0, F, e), k = j * nx + i;
-        h[k] = 1 - (1 - h[k]) * s;
-      }
-    }
+    ovalEdge(h, c, nx, ny, dx, W, H);
     for (let p = 0; p < c.soften; p++) h = boxBlur(h, nx, ny, 1);
     for (let k = 0; k < n; k++) if (!(h[k] === h[k])) h[k] = 0;
     if (texAdd) for (let k = 0; k < n; k++) { if (h[k] < 0.995) h[k] = Math.min(1, Math.max(0, h[k] + texAdd[k] * (mask ? mask[k] : 1))); }
@@ -711,7 +841,7 @@
   }
   // sets the finished picture into its frame (quick, so trying frames doesn't run the AI again)
   function putFrame() {
-    const c = cfg(), { h, nx, ny, dx, W, H } = S.pic, F = FRAMES[S.frame.k];
+    const c = cfg(), { nx, ny, dx, W, H } = S.pic, h = (S.comp = compose(S.pic.h, nx, ny, W, H, S.from === "shapes" ? c.soften : 0)), F = FRAMES[S.frame.k];
     if (!F.h) { const Z = new Float32Array(h.length); for (let k = 0; k < Z.length; k++) Z[k] = (h[k] - 1) * c.depth; Object.assign(S, { Z, H01: h, nx, ny, dx, gW: W, gH: H }); return; }
     const m = Math.max(3, Math.round(S.frame.w / dx)), w = m * dx, NX = nx + 2 * m, NY = ny + 2 * m, Z = new Float32Array(NX * NY), H01 = new Float32Array(NX * NY), oval = S.shape === "oval", amp = S.frame.h + 0.55 * c.depth;
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
@@ -751,7 +881,7 @@
   function reframe(full, refit) {
     updateSummary(); if (!S.Z) return;
     if (full) { rebuild(false); return; }
-    putFrame(); buildPreview(!refit); drawMinis();
+    S.stale = false; putFrame(); buildPreview(!refit); drawMinis(); if (S.view === "arrange") paintArrange();
   }
 
   /* ---------- 3D preview (three.js) ---------- */
@@ -847,14 +977,16 @@
   function loopIdx(nx, ny) { const L = []; for (let i = 0; i < nx; i++) L.push([i, 0]); for (let j = 1; j < ny; j++) L.push([nx - 1, j]); for (let i = nx - 2; i >= 0; i--) L.push([i, ny - 1]); for (let j = ny - 2; j > 0; j--) L.push([0, j]); return L; }
   function buildPreview(keepView) {
     if (!R3.r || !S.Z) return;
-    const c = cfg(), { Z, nx, ny, dx } = S, rep = Math.max(S.W, S.H) / 12;
+    const c = cfg(), lite = R3.r.soft ? Math.min(1, 380 / Math.max(S.nx, S.ny)) : 1, nx = Math.max(2, Math.round((S.nx - 1) * lite) + 1), ny = Math.max(2, Math.round((S.ny - 1) * lite) + 1), Z = lite < 1 ? resample(S.Z, S.nx, S.ny, nx, ny, false) : S.Z, dx = S.gW / (nx - 1), rep = 0;
     const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; pos[k * 3] = i * dx; pos[k * 3 + 1] = j * dx; pos[k * 3 + 2] = Z[k]; uv[k * 2] = i * dx / 12; uv[k * 2 + 1] = j * dx / 12 * 0.35; }
     const idx = new Uint32Array((nx - 1) * (ny - 1) * 6); let q = 0;
-    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, d = a + nx + 1, e = a + nx; idx.set([a, b, d, a, d, e], q); q += 6; }
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, d = a + nx + 1, e = a + nx; idx[q++] = a; idx[q++] = b; idx[q++] = d; idx[q++] = a; idx[q++] = d; idx[q++] = e; }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+    const nor = new Float32Array(nx * ny * 3);      // the surface is a grid, so its normals come straight from the slopes
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i, l = i ? k - 1 : k, r = i < nx - 1 ? k + 1 : k, a = j ? k - nx : k, b = j < ny - 1 ? k + nx : k, gx = (Z[l] - Z[r]) / ((r - l) * dx), gy = (Z[a] - Z[b]) / ((b - a) / nx * dx), s = 1 / Math.sqrt(gx * gx + gy * gy + 1); nor[k * 3] = gx * s; nor[k * 3 + 1] = gy * s; nor[k * 3 + 2] = s; }
+    g.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     clearObj("top"); R3.top = new THREE.Mesh(g, R3.mat); R3.sc.add(R3.top);
     // sides + bottom of the board
     const loop = loopIdx(nx, ny), n = loop.length, zb = -c.stock, wp = new Float32Array(n * 27), wuv = new Float32Array(n * 18); let o = 0, u = 0;
@@ -905,8 +1037,8 @@
   }
   function snapshot() {
     return new Promise((res) => {
-      const r = R3.r, cv = r.domElement, w = cv.width, h = cv.height;
-      draw();
+      const r = R3.r, cv = r.domElement; r.flush && r.flush(); const w = cv.width, h = cv.height;
+      draw(); r.flush && r.flush();
       const out = document.createElement("canvas"); out.width = w; out.height = h;
       const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, w, h); x.drawImage(cv, 0, 0);
       out.toBlob(res, "image/jpeg", 0.9);
@@ -919,8 +1051,8 @@
     m.hidden = !S.Z;
     if (!S.Z) return;
     const PC = S.pic, tw = 320, th = Math.max(1, Math.round(tw * PC.H / PC.W));
-    const p = $("cv-m-photo"); p.width = tw; p.height = th;
-    const px = p.getContext("2d"); px.fillStyle = "#fff"; px.fillRect(0, 0, tw, th); px.drawImage(S.img, ...S.crop, 0, 0, tw, th);
+    const p = $("cv-m-photo"), ph = S.from !== "shapes"; p.parentNode.hidden = !ph; m.style.gridTemplateColumns = ph ? "1fr 1fr" : "minmax(0, 50%)"; p.width = tw; p.height = th;
+    const px = p.getContext("2d"); px.fillStyle = "#fff"; px.fillRect(0, 0, tw, th); if (ph) px.drawImage(S.img, ...S.crop, 0, 0, tw, th);
     if (PC.mask) {
       const im = px.getImageData(0, 0, tw, th);
       for (let y = 0; y < th; y++) for (let X = 0; X < tw; X++) {
@@ -934,7 +1066,7 @@
     const dx = d.getContext("2d"), im = dx.createImageData(tw, th);
     for (let y = 0; y < th; y++) for (let X = 0; X < tw; X++) {
       const i = Math.min(PC.nx - 1, Math.round(X / (tw - 1) * (PC.nx - 1))), j = PC.ny - 1 - Math.min(PC.ny - 1, Math.round(y / (th - 1) * (PC.ny - 1)));
-      const v = Math.round(PC.h[j * PC.nx + i] * 255), o = (y * tw + X) * 4;
+      const v = Math.round(S.comp[j * PC.nx + i] * 255), o = (y * tw + X) * 4;
       im.data[o] = im.data[o + 1] = im.data[o + 2] = v; im.data[o + 3] = 255;
     }
     dx.putImageData(im, 0, 0);
@@ -942,9 +1074,10 @@
 
   /* ---------- rebuild ---------- */
   async function rebuild(keepView) {
-    if (!S.img) return;
+    if (!S.img && !(S.from === "shapes" && S.base)) return;
     const job = ++S.job;
     const c = cfg();
+    if (S.from === "shapes") { try { S.stale = false; fromPieces(c); buildPreview(keepView); drawMinis(); updateSummary(); if (S.view === "arrange") paintArrange(); setStatus(""); if ($("cv-vnote")) $("cv-vnote").hidden = true; if ($("cv-empty")) $("cv-empty").hidden = true; if ($("cv-send")) $("cv-send").disabled = false; } finally { busy(""); } return; }
     try {
       if (c.src === "ai" && !S.session && S.model !== "failed") {
         busy(S.model === "loading" ? `Downloading the AI depth model (one time only)… ${S.modelPct}%` : "Getting the AI ready…", 10 + S.modelPct * 0.4);
@@ -955,8 +1088,8 @@
       const ok = await heightmap(c, job);
       if (!ok || job !== S.job) return;
       busy("Building the 3D model…", 96); await frame();
-      buildPreview(keepView);
-      drawMinis();
+      S.stale = false; buildPreview(keepView);
+      drawMinis(); if (S.view === "arrange") paintArrange();
       const ci = el && el.querySelector('#cv-adj [data-k="cut"]');
       if (ci && S.adj.cutAuto !== false) { ci.value = S.adj.cut; ci.dispatchEvent(new Event("sync")); const o = el.querySelector('#cv-adj [data-o="cut"]'); if (o) o.textContent = Math.round(S.adj.cut * 100) + "%"; }
       updateSummary();
@@ -985,53 +1118,9 @@
     const off = px.map((v) => Math.hypot(v[0] - mean[0], v[1] - mean[1], v[2] - mean[2])).sort((a, b) => a - b);
     return off[Math.floor(off.length * 0.85)] < 22;   // 85% of the rim within a small distance of its average colour
   }
-  /* ---------- describe it: words -> picture -> carving ---------- */
-  const IMG_SPACE = "black-forest-labs/FLUX.1-schnell";
-  async function aiPicture(desc) {      // free online AI; may be busy or unreachable
-    const k = 1024 / Math.max(S.W, S.H), px = (v) => Math.min(1024, Math.max(384, Math.round(v * k / 32) * 32));
-    const prompt = `Bas-relief wood carving panel of ${desc}. Sculpted low relief in one smooth plain light-colored wood, clear rounded forms, crisp edges, front view, soft light from the upper left, whole subject in frame, plain flat background, no paint`;
-    try {
-      const { Client } = await timeout(import(GRADIO_URL), 15000, "The picture AI"), app = await timeout(Client.connect(IMG_SPACE), 20000, "The picture AI");
-      const res = await timeout(app.predict("/infer", { prompt, seed: 0, randomize_seed: true, width: px(S.W), height: px(S.H), num_inference_steps: 4 }), 60000, "The picture AI"), f = res.data && res.data[0], url = f && (f.url || f);
-      if (typeof url !== "string") throw new Error("no picture"); return await (await fetch(url)).blob();
-    } catch (err) { console.warn("First picture AI:", err); }
-    const res = await timeout(fetch(`https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${px(S.W)}&height=${px(S.H)}&nologo=true&seed=${Math.floor(Math.random() * 1e6)}`), 60000, "The second picture AI");   // a second free service, no account needed
-    const blob = await res.blob(); if (!res.ok || !/^image\//.test(blob.type) || blob.size < 5000) throw new Error("no picture"); return blob;
-  }
-  const genNote = (m, err) => { S.genNote = m; S.genErr = !!err; const n = $("cv-gen-note"); if (n) { n.textContent = m; n.classList.toggle("err", !!err); } };
-  async function generate() {
-    const desc = S.desc.trim(); if (desc.length < 3) { $("cv-desc").focus(); genNote("Type what you'd like carved first.", true); return; }
-    const my = ++S.gen, b = $("cv-gen"); b.disabled = true; genNote(""); if ($("cv-empty")) $("cv-empty").hidden = true;
-    try {
-      let blob = null;
-      if (!window.__SITE_DATA__) { busy("Drawing your idea…", 6, 55, 40); await frame(); try { blob = await aiPicture(desc); } catch (err) { console.warn("Picture AI:", err); } }
-      if (my !== S.gen) return;
-      if (blob) { S.from = "ai"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("scene") }; genNote("Drawn by AI from your description. Tap again for a different one."); }
-      else {
-        busy("Building your carving…", 30); await frame(); await loadScript("scene.js");
-        const sc = await window.CarveScene.make(desc, S.W, S.H); if (my !== S.gen) return;
-S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("scene"), src: "photo", depth: 0.5, detail: 0, tex: 0, flat: 0, curve: 1, denoise: 0, soften: 1, bg: "keep", invert: false };
-        if (S.autoFrame && S.frame.k === S.autoFrame && sc.frame !== S.autoFrame) S.frame.k = "none"; S.autoFrame = "";
-        if (sc.frame && S.frame.k === "none") { S.autoFrame = sc.frame; S.frame.k = sc.frame; S.frame.w = Math.max(0.5, Math.round(Math.min(S.W, S.H) * 0.1 * 4) / 4); S.frame.set = true; }
-        genNote(sc.plaque ? "We carved your words for now. Send it, and we'll draw the picture itself for you to approve." : `Quick preview with: ${sc.found.join(", ")}.${sc.missing.length ? ` We'll add this by hand: ${sc.missing.join(", ")}.` : ""} This is a simple version to show the layout. We'll draw the real carving with proper detail for you to approve.`);
-        blob = await new Promise((ok) => sc.canvas.toBlob(ok, "image/png"));
-      }
-      renderAdj(); await openPhoto(new File([blob], "described-carving." + (blob.type.split("/")[1] || "png"), { type: blob.type || "image/png" }), true);
-    } catch (err) { busy(""); genNote(err.message || "Something went wrong. Please try again.", true); }
-    if ($("cv-gen")) $("cv-gen").disabled = false;
-  }
-  function paintMode() {
-    if (!el) return; const w = S.mode === "words";
-    el.querySelectorAll("[data-mode]").forEach((b) => { b.classList.toggle("on", b.dataset.mode === S.mode); b.setAttribute("aria-pressed", b.dataset.mode === S.mode); });
-    $("cv-by-photo").hidden = w; $("cv-by-words").hidden = !w; $("cv-send").disabled = !S.Z && !w;
-    const e = $("cv-empty"); if (e) e.innerHTML = `<div><b>Your carving appears here in 3D</b>${w ? "Describe your idea and tap “Show me the carving”." : "Upload a picture to start."} Then drag to turn it around.</div>`;
-    $("cv-lock").closest("label").hidden = w; $("cv-what").hidden = w;
-    let n = 0; el.querySelectorAll(".panel h3 i").forEach((i) => { if (!i.closest("[hidden]")) i.textContent = ++n; });
-  }
-
-  async function openPhoto(file, made) {
+  async function openPhoto(file) {
     if (!file) return;
-    if (!made && S.from) { if (S.from === "shapes") { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; } S.from = null; genNote(""); if (el) renderAdj(); }
+    if (S.from) { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; S.from = null; if (el) renderAdj(); }
     if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) { setStatus("Please choose a photo (JPG or PNG).", true); return; }
     try {
       if ($("cv-empty")) $("cv-empty").hidden = true;
@@ -1039,7 +1128,7 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
       const big = await Site.shrinkImage(file, 2000, 0.9);       // working copy
       const small = await Site.shrinkImage(file, 1600, 0.85);    // copy that gets emailed
       S.img = big.canvas; S.imgName = file.name; S.imgId++; S.aiCache = null; S.photoBlob = small.blob;
-      if (S.lock && !made) S.H = Math.round(S.W * big.h / big.w * 4) / 4; renderFrame();
+      if (S.lock) S.H = Math.round(S.W * big.h / big.w * 4) / 4; renderFrame();
       S.plainBg = plainBackground(big.canvas);
       paintControls();
       rebuild(false);
@@ -1050,43 +1139,38 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
   async function send() {
     const f = S.form, note = $("cv-note");
     const say = (m, err) => { note.hidden = !m; note.textContent = m; note.classList.toggle("err", !!err); };
-    const words = S.mode === "words", desc = S.desc.trim();
-    if (words && !desc) { $("cv-desc").focus(); say("Please describe the carving you'd like.", true); return; }
-    if (!words && !S.Z) { say("Upload a picture first.", true); return; }
+    if (!S.Z) { say("Start with a picture or add something to the board first.", true); return; }
     if (!f.name.trim()) { $("cv-name").focus(); say("Please add your name.", true); return; }
     if (!/^\S+@\S+\.\S+$/.test(f.email)) { $("cv-email").focus(); say("Please check your email address.", true); return; }
     const btn = $("cv-send"); btn.disabled = true; btn.textContent = "Preparing files…";
-    busy("Preparing your carving to send…", 40, 90, 3); await frame();
+    busy("Preparing your carving to send…", 40, 90, 3); await frame(); freshen();
     try {
-      const c = cfg(), ideas = words ? { "In their words": desc, "Preview made by": !S.Z || !S.from ? "No preview" : S.from === "ai" ? "AI picture from the description" : "Simple built-in shapes (layout only, redraw before carving)" } : {};
-      if (words && (!S.Z || !S.from)) {      // a description on its own is enough
-        btn.textContent = "Sending…"; Site.sendOrder({ subject: `Carving idea from ${f.name.trim()}`, thanks: "drawing", fields: { "Project type": "Carving, described in words", ...ideas, Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Size: `${inch(S.W)} wide × ${inch(S.H)} tall`, Frame: frameText(), Wood: WOODS[S.wood].label, Shape: SHAPES[S.shape], Notes: f.notes.trim(), "Next step": "Reply to the customer with a drawing to approve" } });
-        busy(""); return;
-      }
+      const c = cfg();
       const [preview, hm] = await Promise.all([snapshot(), heightPng()]);
       const stl = stlBlob();
       const base = (S.imgName.replace(/\.[^.]+$/, "") || "carving").replace(/[^\w-]+/g, "-").slice(0, 40);
       const files = [
-        { blob: S.photoBlob, name: `${base}-photo.jpg` },
+        ...(S.from !== "shapes" && S.photoBlob ? [{ blob: S.photoBlob, name: `${base}-photo.jpg` }] : []),
         { blob: preview, name: `${base}-3d-preview.jpg` },
         { blob: hm, name: `${base}-heightmap.png` },
         { blob: stl, name: `${base}-relief.stl` },
       ];
       const total = files.reduce((n, x) => n + x.blob.size, 0);
       if (total > Site.MAX_ATTACH) files.pop();                 // drop the STL if it would be too big to email
-      const settings = { style: S.style, width_in: S.W, height_in: +S.H.toFixed(3), depth_in: c.depth, stock_in: c.stock, shape: S.shape, wood: S.wood, adjustments: { curve: c.curve, flatten: c.flat, detail: c.detail, detail_size: c.dsize, smoothing: c.soften, background: c.bg, cutoff: c.cut, lift: c.lift, invert: !!c.invert, border: c.border, border_slope: c.fade }, frame: { design: S.frame.k, width_in: S.frame.w, height_in: S.frame.h }, depth_from: S.usedAI ? "AI depth" : "photo brightness", crop_px: S.crop.map((v) => Math.round(v)), samples: [S.nx, S.ny] };
+      const settings = { style: S.style, width_in: S.W, height_in: +S.H.toFixed(3), depth_in: c.depth, stock_in: c.stock, shape: S.shape, wood: S.wood, adjustments: { curve: c.curve, flatten: c.flat, detail: c.detail, detail_size: c.dsize, smoothing: c.soften, background: c.bg, cutoff: c.cut, lift: c.lift, invert: !!c.invert, border: c.border, border_slope: c.fade }, frame: { design: S.frame.k, width_in: S.frame.w, height_in: S.frame.h }, depth_from: S.usedAI ? "AI depth" : "photo brightness", crop_px: S.crop ? S.crop.map((v) => Math.round(v)) : null, pieces: S.items.map((t) => ({ name: t.name, text: t.text, font: t.font, cut: !!t.cut, x: +t.x.toFixed(4), y: +t.y.toFixed(4), h: +t.h.toFixed(4), rot: +(t.rot || 0).toFixed(4), height: +t.hi.toFixed(2), flip: !!t.flip })), samples: [S.nx, S.ny] };
       btn.textContent = "Sending…";
       Site.sendOrder({
-        subject: `New carving request: ${inch(S.W)} × ${inch(S.H)} ${WOODS[S.wood].label} ${STYLES[S.style].label.toLowerCase()} from ${f.name.trim()}`,
+        subject: `New carving request: ${inch(S.W)} × ${inch(S.H)} ${WOODS[S.wood].label} ${S.from === "shapes" ? "carving" : STYLES[S.style].label.toLowerCase()} from ${f.name.trim()}`,
         thanks: "carving",
         fields: {
-          "Project type": words ? "Carving, described in words" : "Carving from a photo", ...ideas,
+          "Project type": S.from === "shapes" ? "Carving built from pieces" : "Carving from a photo",
           Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty,
           Size: `${inch(S.W)} wide × ${inch(S.H)} tall`,
           Frame: S.frame.k === "none" ? "No frame" : `${FRAMES[S.frame.k].label}, ${inch(S.frame.w)} wide, ${inch(S.frame.h)} above the picture, carved from the same board`, "Finished size": fullSize(),
-          Wood: WOODS[S.wood].label, Style: STYLES[S.style].label, Shape: SHAPES[S.shape],
+          ...(S.items.length ? { "Pieces on the board": pieceList() } : {}),
+          Wood: WOODS[S.wood].label, ...(S.from === "shapes" ? {} : { Style: STYLES[S.style].label }), Shape: SHAPES[S.shape],
           "Relief depth": `${inch(c.depth)} deep${c.total > c.depth ? ` (${inch(c.total)} with the frame)` : ""}, on a ${inch(c.stock)} board`,
-          "Depth from": S.depthBy === "hd" ? "HD AI (Depth Anything V2 Large) + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo brightness",
+          "Depth from": S.from === "shapes" ? "Built-in pieces" : S.depthBy === "hd" ? "HD AI (Depth Anything V2 Large) + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo brightness",
           Notes: f.notes.trim(),
           "Files attached": files.map((x) => x.name).join(", "),
           "Settings (for PhotoCarve)": JSON.stringify(settings),
@@ -1109,8 +1193,9 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
       <div><span>Frame</span><b>${esc(frameText())}</b></div>
       ${S.frame.k === "none" ? "" : `<div><span>Finished size</span><b>${fullSize()}</b></div>`}
       <div><span>Wood</span><b>${esc(WOODS[S.wood].label)}</b></div>
+      ${S.items.length ? `<div><span>Pieces</span><b>${S.items.length}</b></div>` : ""}
       <div><span>Carved depth</span><b>${inch(c.depth)} on a ${inch(c.stock)} board</b></div>
-      <div><span>3D from</span><b>${S.Z ? (S.from === "shapes" ? "Built-in shapes" : S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
+      <div><span>3D from</span><b>${S.Z ? (S.from === "shapes" ? "Pieces you arranged" : S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
   }
   function paintControls() {
     if (!el) return;
@@ -1119,6 +1204,7 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
       b.classList.toggle("on", (g === "style" && k === S.style) || (g === "wood" && k === S.wood) || (g === "shape" && k === S.shape) || (g === "src" && k === S.adj.src) || (g === "bg" && k === S.adj.bg) || (g === "invert" && (k === "dark") === !!S.adj.invert));
     });
     $("cv-w").value = S.W; $("cv-h").value = S.H; Site.addSliders(el, ["cv-w", "cv-h"]); Site.syncSliders(el); $("cv-lock").checked = S.lock;
+    const bits = S.from === "shapes"; $("cv-what").hidden = bits; $("cv-lock").closest("label").hidden = bits || !S.img; let n = 0; el.querySelectorAll(".panel h3 i").forEach((i) => { if (!i.closest("[hidden]")) i.textContent = ++n; });
     $("cv-file").textContent = S.imgName && !S.from ? "✓ " + S.imgName : "";
     updateSummary();
   }
@@ -1128,10 +1214,10 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
     const box = $("cv-adj"); if (!box) return;
     const c = cfg();
     const fmt = (a, v) => a.fmt ? a.fmt(v) : (a.unit === "in" ? inch(v) : String(v));
-    const extra = `
+    const bits = S.from === "shapes"; if ($("cv-srcs")) $("cv-srcs").hidden = bits; const extra = bits ? "" : `
       ${c.src === "photo" ? `<div class="adj-group"><div class="adj-label">Raise</div><div class="chips">${chip("invert", "light", "Light areas", !c.invert)}${chip("invert", "dark", "Dark areas", !!c.invert)}</div></div>` : ""}
       <div class="adj-group"><div class="adj-label">Background</div><div class="chips">${chip("bg", "keep", "Keep background", c.bg !== "floor")}${chip("bg", "floor", "Remove background", c.bg === "floor")}</div></div>`;
-    box.innerHTML = extra + `<div class="adj-boxes">` + ADJ.filter((a) => !a.show || a.show(c)).map((a) => `
+    box.innerHTML = extra + `<div class="adj-boxes">` + ADJ.filter((a) => (!bits || /^(depth|stock|soften|border)$/.test(a.k)) && (!a.show || a.show(c))).map((a) => `
       <label class="range" title="${esc(a.hint || "")}"><span>${esc(typeof a.label === "function" ? a.label(c) : a.label)}</span><output data-o="${a.k}">${fmt(a, S.adj[a.k])}</output>
         <input type="range" data-k="${a.k}"${a.k === "fine" ? ' data-names="Fast|Fine|Finest (slow)"' : ""} min="${a.min}" max="${a.max}" step="${a.step}" value="${S.adj[a.k]}">
         ${a.hint ? `<small class="adj-hint">${esc(a.hint)}</small>` : ""}</label>`).join("") + "</div>";
@@ -1145,7 +1231,7 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
       box.querySelector(`[data-o="${a.k}"]`).textContent = fmt(a, S.adj[a.k]);
       updateSummary();
       clearTimeout(adjTimer);
-      adjTimer = setTimeout(() => rebuild(true), a.k === "stock" ? 60 : 220);
+      adjTimer = a.k === "stock" || a.k === "depth" ? setTimeout(() => reframe(false, false), 40) : setTimeout(() => rebuild(true), 220);   // depth and thickness only stretch the finished shape
     }));
   }
 
@@ -1153,8 +1239,10 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
     el.innerHTML = `<div class="carve">
       <div class="carve-stage">
         <div class="viewer" id="cv-view">
-          <div class="viewer-empty" id="cv-empty"${S.Z ? " hidden" : ""}><div><b>Your carving appears here in 3D</b>Upload a photo to start. Then drag to turn it around.</div></div>
+          <div class="viewer-empty" id="cv-empty"${S.Z ? " hidden" : ""}><div><b>Your carving appears here in 3D</b>Upload a picture, or add text and shapes. Then drag to turn it around.</div></div>
           <div class="view-tabs"><button type="button" data-look="clay"${S.look === "clay" ? ' class="on"' : ""}>No texture</button><button type="button" data-look="wood"${S.look === "wood" ? ' class="on"' : ""}>Wood</button></div>
+          <div class="view-tabs right" role="group" aria-label="3D view or arrange"><button type="button" data-vmode="3d" class="on" aria-pressed="true">3D</button><button type="button" data-vmode="arrange" aria-pressed="false">Arrange</button></div>
+          <div class="cv-ar" id="cv-ar" tabindex="0" aria-label="Arrange the pieces: drag to move, corner to resize, top handle to turn" hidden><canvas id="cv-ar-c" class="arrange-c"></canvas><div class="ar-box" id="cv-ar-b" hidden><i data-h="turn"></i><b data-h="size" style="left:0;top:0"></b><b data-h="size" style="left:100%;top:0"></b><b data-h="size" style="left:0;top:100%"></b><b data-h="size" style="left:100%;top:100%"></b></div><div class="ar-empty" id="cv-ar-e">Add text, a shape or a picture, then drag it where you want it.</div><span class="ar-tip">Drag to move · corners to size · top dot to turn</span></div>
           <div class="viewer-note" id="cv-vnote" hidden></div>
           <div class="viewer-busy" id="cv-busy" hidden><div class="busy-box"><span id="cv-busy-t"></span><div class="pbar" id="cv-pbar"><i></i></div><div class="ppct" id="cv-ppct"></div></div></div>
           <div class="viewer-tools"><span class="pill views" title="Drag to turn it · scroll or pinch to zoom">${Object.entries(VIEWS).map(([k, v]) => `<button type="button" data-view="${k}">${v[2]}</button>`).join("")}</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
@@ -1166,18 +1254,21 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
       </div>
       <div class="panel">
         <div>
-          <h3><i>1</i>What should we carve?</h3>
-          <div class="seg" role="group" aria-label="How do you want to start?"><button type="button" data-mode="photo">Upload a picture</button><button type="button" data-mode="words">Describe it</button></div>
-          <div id="cv-by-words" hidden>
-            <label class="fld">Describe your carving<textarea id="cv-desc" rows="3" placeholder="Who or what is in it, the background, a border, a name or date…">${esc(S.desc)}</textarea></label>
-            <div class="chips" style="margin:10px 0 12px">${IDEAS.map((t, i) => `<button type="button" class="chip" data-idea="${i}">${esc(t)}</button>`).join("")}</div>
-            <button type="button" class="btn" id="cv-gen">Show me the carving</button>
-            <p class="form-note muted${S.genErr ? " err" : ""}" id="cv-gen-note" style="font-size:13px;margin:10px 0 0">${esc(S.genNote || "")}</p>
-            <small class="adj-hint">Your words go to a free online AI (Hugging Face or Pollinations) that draws the picture. If they're busy, you'll see a simpler preview.</small>
-          </div>
+          <h3><i>1</i>Start with a picture</h3>
           <div id="cv-by-photo">
           <div class="drop" id="cv-drop" role="button" tabindex="0"><b>Choose a picture</b> or drag it here<small>Clear, well-lit photos work best. Faces and pets: close-ups.</small></div>
           <div class="status" id="cv-file" style="margin-top:8px"></div></div>
+          <button type="button" class="chip" id="cv-blank" style="margin-top:10px">Or start with a blank board</button>
+        </div>
+        <div>
+          <h3><i>2</i>Add &amp; arrange</h3>
+          <div class="add-row"><label class="fld">Text<input id="cv-addt" maxlength="80" placeholder="A name, date or saying"></label><button type="button" class="btn small" id="cv-addt-b">Add text</button></div>
+          <div class="seg" role="group" aria-label="New text raised or engraved" style="margin:8px 0 14px"><button type="button" data-addcut="0" class="${S.addEngraved ? "" : "on"}" aria-pressed="${!S.addEngraved}">Raised text</button><button type="button" data-addcut="1" class="${S.addEngraved ? "on" : ""}" aria-pressed="${S.addEngraved}">Engraved text</button></div>
+          <button type="button" class="chip" id="cv-sh-b" aria-expanded="false">+ Add a shape, person or animal</button>
+          <div id="cv-sh" hidden><div class="chips sh-tabs"></div><div class="sh-grid"></div></div>
+          <div class="chips" style="margin-top:8px"><button type="button" class="chip" id="cv-addp-b">+ Add a picture or logo</button><button type="button" class="chip" id="cv-mv" hidden>Move things around</button></div>
+          <p class="form-note muted" id="cv-add-note" style="font-size:13px;margin:10px 0 0" hidden></p>
+          <div id="cv-items"></div>
         </div>
         <div id="cv-what">
           <h3><i>2</i>What is it?</h3>
@@ -1202,13 +1293,13 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
         </div>
         <div>
           <h3><i>6</i>Depth &amp; relief</h3>
-          <div class="adj-group">
+          <div class="adj-group" id="cv-srcs">
             <div class="adj-label">3D shape from</div>
             <div class="chips">${chip("src", "hd", "HD AI (best detail)", S.adj.src === "hd")}${chip("src", "ai", "AI on this device", S.adj.src === "ai")}${chip("src", "photo", "Photo light & dark", S.adj.src === "photo")}</div>
             <small class="adj-hint">HD AI sends your photo to a free AI service (Hugging Face) to read its depth. It can take up to a minute when it's busy.</small>
           </div>
           <div id="cv-adj"></div>
-          <button type="button" class="btn ghost small" id="cv-reset-adj" style="margin-top:14px">Reset to ${esc(STYLES[S.style].label.toLowerCase())} settings</button>
+          <button type="button" class="btn ghost small" id="cv-reset-adj" style="margin-top:14px">Reset these settings</button>
         </div>
         <div class="summary" id="cv-summary"></div>
         <div class="status" id="cv-status"></div>
@@ -1225,7 +1316,7 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
             </div>
             <label class="fld">Notes (optional)<textarea id="cv-notes" placeholder="Names or dates to add, finish, hanging hardware, deadline…"></textarea></label>
             <button class="btn" type="button" id="cv-send"${S.Z ? "" : " disabled"}>Send my carving design <span class="arr">→</span></button>
-            <p class="form-note muted" id="cv-note" style="font-size:13px">We'll email you back with a price and timeline. Your picture or description, the 3D preview and the carving file are attached for us automatically.</p>
+            <p class="form-note muted" id="cv-note" style="font-size:13px">We'll email you back with a price and timeline. Your picture, the 3D preview and the carving file are attached for us automatically.</p>
           </div>
         </div>
       </div>
@@ -1236,14 +1327,10 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
     renderFrame();
     renderAdj();
     setStatus(S.status, S.statusErr);
-    $("cv-reset-adj").addEventListener("click", () => { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style) }; paintControls(); renderAdj(); rebuild(true); });
+    $("cv-reset-adj").addEventListener("click", () => { S.adj = { ...ADJ_DEFAULTS, ...styleAdj(S.style), ...(S.from === "shapes" ? PIECE_ADJ : {}) }; paintControls(); renderAdj(); rebuild(true); });
 
-    paintMode();
-    // events
-    el.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode; paintMode(); paintControls(); }));
-    $("cv-desc").addEventListener("input", (e) => (S.desc = e.target.value));
-    el.querySelectorAll("[data-idea]").forEach((b) => b.addEventListener("click", () => { S.desc = $("cv-desc").value = IDEAS[+b.dataset.idea]; generate(); }));
-    $("cv-gen").addEventListener("click", generate);
+    wireArrange(); wireItems(); paintItems(); if (S.view === "arrange") setView("arrange");
+    $("cv-blank").addEventListener("click", async () => { S.lock = false; blankBoard(); paintControls(); renderFrame(); await rebuild(false); setView("arrange"); });
     const pick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => openPhoto(i.files[0]); i.click(); };
     const drop = $("cv-drop");
     drop.addEventListener("click", pick);
@@ -1256,8 +1343,8 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
     el.addEventListener("click", (e) => {
       const b = e.target.closest(".chip[data-g]"); if (!b) return;
       const g = b.dataset.g, k = b.dataset.k;
-      if (g === "wood") { S.wood = k; S.look = "wood"; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x.dataset.look === "wood")); paintControls(); setWood(); return; }
-      if (g === "style") { S.style = k; S.adj = { ...S.adj, ...styleAdj(k) }; $("cv-reset-adj").textContent = `Reset to ${STYLES[k].label.toLowerCase()} settings`; }
+      if (g === "wood") { S.wood = k; S.look = "wood"; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x.dataset.look === "wood")); paintControls(); setWood(); if (S.view === "arrange") paintArrange(); return; }
+      if (g === "style") { S.style = k; S.adj = { ...S.adj, ...styleAdj(k) }; }
       if (g === "shape") S.shape = k;
       if (g === "src" && k === "hd") S.hdFailed = false;
       if (g === "src") { if (k === "ai" && S.model === "failed") { setStatus("AI depth couldn't load on this device, so the photo's light and dark areas are used.", true); return; } S.adj.src = k; }
@@ -1268,23 +1355,23 @@ S.from = "shapes"; S.style = "scene"; S.adj = { ...ADJ_DEFAULTS, ...styleAdj("sc
     const sizeChange = (which) => {
       let w = parseFloat($("cv-w").value), h = parseFloat($("cv-h").value);
       if (!(w >= 3)) w = 3; if (!(h >= 3)) h = 3; w = Math.min(60, w); h = Math.min(60, h);
-      if (S.lock && S.img && S.mode !== "words") { const ar = S.img.height / S.img.width; if (which === "w") h = Math.round(w * ar * 4) / 4; else w = Math.round(h / ar * 4) / 4; }
-      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); if (S.mode === "words" && S.from === "shapes") generate(); else rebuild(false);
+      if (S.lock && S.img) { const ar = S.img.height / S.img.width; if (which === "w") h = Math.round(w * ar * 4) / 4; else w = Math.round(h / ar * 4) / 4; }
+      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); paintItems(); rebuild(false);
     };
     $("cv-w").addEventListener("change", () => sizeChange("w"));
     $("cv-h").addEventListener("change", () => sizeChange("h"));
     $("cv-lock").addEventListener("change", (e) => { S.lock = e.target.checked; if (S.lock) sizeChange("w"); });
     $("cv-reset").addEventListener("click", () => goView("tilt"));
     el.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => goView(b.dataset.view)));
-    el.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => { S.look = b.dataset.look; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x === b)); setWood(); }));
+    el.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => { S.look = b.dataset.look; el.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x === b)); setWood(); if (S.view === "arrange") paintArrange(); }));
     for (const [id, key] of [["cv-name", "name"], ["cv-email", "email"], ["cv-phone", "phone"], ["cv-qty", "qty"], ["cv-notes", "notes"]]) $(id).addEventListener("input", (e) => { S.form[key] = e.target.value; });
     $("cv-send").addEventListener("click", send);
   }
 
   /* ---------- mount / unmount (the page is redrawn when you navigate) ---------- */
   window.Carve = {
-    async mount(container, mode) {
-      el = container; if (mode) S.mode = mode;
+    async mount(container) {
+      el = container;
       await Site.loadThree();
       if (el !== container) return;
       initGL();

@@ -35,7 +35,7 @@
     },
     carvePage: {
       title: "Carving designer",
-      text: "Upload a picture or describe your idea, choose the size and wood, and turn the 3D preview to see how your carving will look. When it looks right, send it to us. We'll reply with a price and timeline.",
+      text: "Upload a picture or start with a blank board. Add text and shapes, move them where you want, and turn the 3D preview to see how it will look. When it looks right, send it to us. We'll reply with a price and timeline.",
     },
     orderPage: {
       title: "Custom order",
@@ -80,7 +80,7 @@
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
     if (parts[0] === "work" && parts[1]) return { view: parts[2] ? "item" : "category", cat: parts[1], item: parts[2] };
     if (parts[0] === "work") return { view: "work" };
-    if (parts[0] === "carving") return { view: "carving", mode: parts[1] === "describe" ? "words" : "" };
+    if (parts[0] === "carving") return { view: "carving" };
     if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1] };
     if (parts[0] === "tools") return { view: "tools" };
     if (parts[0] === "plans") return { view: "plans" };
@@ -150,7 +150,7 @@
           <span class="kicker">New · Try it now</span>
           ${t("carving.title", "h2")}
           ${t("carving.text", "p")}
-          <ol class="promo-steps"><li><b>01</b>Upload a photo or describe your idea</li><li><b>02</b>Choose the size and wood</li><li><b>03</b>Turn the 3D preview, then send it to us</li></ol>
+          <ol class="promo-steps"><li><b>01</b>Upload a photo, or add text and shapes</li><li><b>02</b>Choose the size and wood</li><li><b>03</b>Turn the 3D preview, then send it to us</li></ol>
           <a class="btn" href="#/carving">Open the carving designer <span class="arr">→</span></a>
         </div>
         <div class="promo-art"><img src="images/sample-mountain.svg" alt="Mountain scene carved in wood" loading="lazy"></div>
@@ -231,7 +231,7 @@
   const ORDER_CATS = [
     { k: "furniture", title: "Furniture, cabinetry & built-ins", text: "Tables, desks, benches, shelving, kitchens, vanities, closets and built-ins.", icon: "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z", link: "#/design/furniture", badge: "Get a drawing",
       fields: [["What is it?", "select", ["Dining table", "Coffee table", "Desk", "Bed", "Bench", "Shelving / bookcase", "Dresser", "Kitchen cabinets", "Bathroom vanity", "Closet", "Built-in / media wall", "Other"]], ["Size", "text", "e.g. 84″ W × 40″ D × 30″ H, or wall length and ceiling height"], ["Wood or color", "text", "Walnut, white oak, painted white, not sure…"], ["Style", "select", ["Not sure yet", "Modern / flat panel", "Shaker", "Traditional / raised panel", "Rustic", "Open shelving"]], ["Finish", "select", ["Not sure yet", "Natural oil / clear", "Stained", "Painted"]]] },
-    { k: "carving", title: "Wood carvings", text: "Portraits, pets, places and logos. Use a photo, or tell us your idea.", icon: "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01", design: "#/carving", alt: "#/carving/describe", fields: [["Size", "text", "e.g. 16″ × 12″"], ["Wood", "text", "Not sure is fine"]] },
+    { k: "carving", title: "Wood carvings", text: "Portraits, pets, places and logos. Use a photo, or build your own.", icon: "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01", design: "#/carving", fields: [["Size", "text", "e.g. 16″ × 12″"], ["Wood", "text", "Not sure is fine"]] },
     { k: "slat", title: "Slat walls", text: "Wavy or straight slat walls, cut to fit your room and TV.", icon: "M4 4v16M8 4v16M12 4v16M16 4v16M20 4v16", design: "#/design/slat", fields: [["Wall size", "text", "e.g. 120″ wide × 96″ high"], ["TV size", "text", "e.g. 65 inch, or none"], ["Wood or color", "text", "Not sure is fine"]] },
     { k: "sign", title: "Signs & engraving", text: "Business signs, house numbers, names, plaques and engraved gifts.", icon: "M3 7h18v9H3zM12 16v5M8 11h8", design: "#/design/sign",
       fields: [["Text to carve", "text", "Exactly as it should read"], ["Size", "text", "e.g. 24″ × 8″"], ["Where will it hang?", "select", ["Indoors", "Outdoors"]], ["Wood", "text", "Not sure is fine"]] },
@@ -398,7 +398,7 @@
 
   /* ---------- tools page: the designers plus a few handy shop calculators ---------- */
   const TOOL_LINKS = [
-    ["#/carving", "Carving designer", "Upload a picture or describe your idea, and see it as a 3D carving.", "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01"],
+    ["#/carving", "Carving designer", "Upload a picture, add text and shapes, and see it as a 3D carving.", "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01"],
     ["#/design/slat", "Slat wall designer", "Shape a wavy slat wall around your TV and see it in 3D.", "M4 4v16M8 4v16M12 4v16M16 4v16M20 4v16"],
     ["#/design/sign", "Sign designer", "Text, lettering, shape and wood for a carved sign.", "M3 7h18v9H3zM12 16v5M8 11h8"],
     ["#/design/board", "Cutting board designer", "Size, woods, pattern and engraving.", "M5 6h11a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2H5zM19 10h2"],
@@ -568,6 +568,7 @@
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
       <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "slat-wall" ? "Your slat wall design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
+      <p class="muted">Haven't heard from us by then? ${Site.content.site.email ? `Email <a href="mailto:${esc(Site.content.site.email)}">${esc(Site.content.site.email)}</a>` : ""}${Site.content.site.phone ? ` or call <a href="tel:${esc(Site.content.site.phone.replace(/[^\d+]/g, ""))}">${esc(Site.content.site.phone)}</a>` : ""}.</p>
       <div class="hero-actions" style="justify-content:center"><a class="btn" href="#/work">See our work</a><a class="btn ghost" href="#/">Back to home</a></div>
     </div>`;
   }
@@ -575,7 +576,7 @@
   /* ---------- carving page (the designer itself lives in assets/carve.js) ---------- */
   function carvingPage() {
     return `<div class="page wrap fade-in">
-      <span class="kicker">Picture or words → 3D carving</span>
+      <span class="kicker">Picture, text or shapes → 3D carving</span>
       <h1 data-edit="carvePage.title">${esc(Site.content.carvePage.title)}</h1>
       ${t("carvePage.text", "p", "desc")}
       <div id="carve-app"><div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div></div>
@@ -616,7 +617,7 @@
   Site.orderEndpoint = () => {
     const s = Site.content.site;
     if (s.formEndpoint) return s.formEndpoint;
-    return s.email ? `https://formsubmit.co/${encodeURIComponent(s.email)}` : "";
+    return s.email ? `https://formsubmit.co/${s.email.trim()}` : "";
   };
   Site.shrinkImage = async function (file, max = 1800, quality = 0.84) {
     let bmp;
@@ -803,7 +804,10 @@
   Site.loadThree = async () => { await Promise.all([window.THREE ? null : loadScript("three.min.js"), window.Soft3D ? null : loadScript("soft3d.js")]); if (!window.THREE) throw new Error("the 3D engine didn't start"); };
   // Start 3D. Asks the browser's graphics first, then again with lighter settings, and otherwise draws it ourselves.
   let noGL = false;
-  Site.make3D = (reset) => {
+  // Dragging and sliders can ask for many redraws in one screen refresh: draw once with the latest. flush() draws right now (for pictures).
+  const calm = (r) => { const now = r.render.bind(r); let sc = null, cam = null, id = 0; const go = () => { id = 0; if (sc) { const a = sc, b = cam; sc = cam = null; now(a, b); } }; r.render = (a, b) => { sc = a; cam = b; if (!id) id = requestAnimationFrame(go); }; r.flush = () => { cancelAnimationFrame(id); go(); }; return r; };
+  Site.make3D = (reset) => calm(start3D(reset));
+  const start3D = (reset) => {
     if (!noGL) {
       const say = console.error; console.error = () => {};      // the 3D library logs every refusal; we handle it
       try {
@@ -832,7 +836,7 @@
   // fetch the 3D engine and tools quietly in the background once a page with links to them is open
   let warmed = false;
   Site.warmTools = () => { if (warmed || (navigator.connection && navigator.connection.saveData)) return; warmed = true; const go = () => { for (const f of ["three.min.js", "soft3d.js", "carve.js", "slats.js", "designers.js"]) { const l = document.createElement("link"); l.rel = "prefetch"; l.as = "script"; l.href = V ? `${f}?v=${V}` : f; document.head.appendChild(l); } }; window.requestIdleCallback ? requestIdleCallback(go, { timeout: 3000 }) : setTimeout(go, 1200); };
-  const mountCarving = (mode) => openTool("carve-app", "carve.js", (el) => window.Carve.mount(el, mode));
+  const mountCarving = () => openTool("carve-app", "carve.js", (el) => window.Carve.mount(el));
 
   /* ---------- render ---------- */
   let lastView = "";
@@ -865,7 +869,7 @@
     const hn = document.getElementById("hdr-nav"); if (hn) hn.hidden = r.view === "home";
     bindGlobals();
     wireOrderForm();
-    if (r.view === "carving") mountCarving(r.mode);
+    if (r.view === "carving") mountCarving();
     if (r.view === "design") mountDesigner(r.kind);
     if (r.view === "tools") wireTools();
     if (r.view === "tools" || r.view === "order") Site.warmTools();

@@ -112,6 +112,7 @@ jobs:
                   return video(path)
               rel = path.as_posix()
               thumb_rel = "thumbs/" + str(Path(rel).with_suffix(".jpg").as_posix())
+              v = "?v=" + hashlib.sha1(path.read_bytes()).hexdigest()[:8]   # a replaced picture gets a new address, so browsers never show the old one
               try:
                   with Image.open(path) as im:
                       im = ImageOps.exif_transpose(im)
@@ -123,8 +124,8 @@ jobs:
                       im.save(t, "JPEG", quality=82)
               except Exception as e:  # unreadable file: show the original, skip the thumbnail
                   print("warning:", rel, e)
-                  return {"file": path.name, "path": rel, "src": rel, "thumb": rel}
-              return {"file": path.name, "path": rel, "src": rel, "thumb": thumb_rel, "w": w, "h": h}
+                  return {"file": path.name, "path": rel, "src": rel + v, "thumb": rel + v}
+              return {"file": path.name, "path": rel, "src": rel + v, "thumb": thumb_rel + v, "w": w, "h": h}
 
 
           def item(cat, name, key, folder: Path):
