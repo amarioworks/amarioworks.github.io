@@ -257,7 +257,7 @@
   function contactLines() {
     const s = Site.content.site;
     return `<div class="contact-lines">
-      ${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}
+      ${s.email ? `<span class="em">${esc(s.email)}</span>` : ""}
       ${s.phone ? `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ""))}">${esc(s.phone)}</a>` : ""}
       ${s.area ? `<span class="muted">${esc(s.area)}</span>` : ""}
     </div>`;
@@ -322,8 +322,7 @@
           <div class="pbar order-pbar" id="order-pbar" hidden><i></i></div>
           <div class="thumbs" id="order-thumbs"></div>
         </div>
-        <input class="hp" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
-        <div class="full form-actions"><button class="btn" type="submit">Send request <span class="arr">→</span></button><span class="muted">Sent straight to ${esc(Site.content.site.name)} by email.</span></div>
+        <div class="full form-actions"><button class="btn" type="submit">Send request <span class="arr">→</span></button><span class="muted">This website sends it to us for you. We'll reply to the email you enter above.</span></div>
         <p class="form-note muted full" hidden></p>
       </form>
     </div></div>`;
@@ -568,7 +567,7 @@
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
       <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "slat-wall" ? "Your slat wall design is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
-      <p class="muted">Haven't heard from us by then? ${Site.content.site.email ? `Email <a href="mailto:${esc(Site.content.site.email)}">${esc(Site.content.site.email)}</a>` : ""}${Site.content.site.phone ? ` or call <a href="tel:${esc(Site.content.site.phone.replace(/[^\d+]/g, ""))}">${esc(Site.content.site.phone)}</a>` : ""}.</p>
+      <p class="muted">Haven't heard from us by then? ${Site.content.site.email ? `Our email is <b>${esc(Site.content.site.email)}</b>` : ""}${Site.content.site.phone ? `, or call <a href="tel:${esc(Site.content.site.phone.replace(/[^\d+]/g, ""))}">${esc(Site.content.site.phone)}</a>` : ""}.</p>
       <div class="hero-actions" style="justify-content:center"><a class="btn" href="#/work">See our work</a><a class="btn ghost" href="#/">Back to home</a></div>
     </div>`;
   }
@@ -631,10 +630,15 @@
     const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", quality));
     return { blob, canvas: cv, w: cv.width, h: cv.height };
   };
+  function previewNote() {      // the preview can't send email: say so where it can't be missed
+    let d = document.getElementById("pv-note"); if (!d) { d = document.createElement("div"); d.id = "pv-note"; d.setAttribute("role", "alert"); document.body.appendChild(d); }
+    d.innerHTML = `<b>Not sent. This is only the preview.</b><span>To send a real request, use the live site:</span><a class="btn small" href="https://amarioworks.github.io/${esc(location.hash)}" target="_blank" rel="noopener">Open the live site</a><button type="button" aria-label="Close">✕</button>`;
+    d.querySelector("button").addEventListener("click", () => d.remove());
+  }
   Site.sendOrder = function ({ subject, fields, files = [], thanks = "" }) {
     const endpoint = Site.orderEndpoint();
     if (!endpoint) throw new Error("No email address is set for this website yet.");
-    if (window.__SITE_DATA__) throw new Error("This is a preview, so nothing is sent. On your live site this emails you.");
+    if (window.__SITE_DATA__) { previewNote(); throw new Error("Not sent: this is only the preview. Use the live site to send."); }
     if (Site.edit) throw new Error("Sending is turned off while editing. Open the site without ?edit to test it.");
     const total = files.reduce((n, f) => n + f.blob.size, 0);
     if (total > Site.MAX_ATTACH) throw new Error(`The attachments are too big to email (${(total / 1048576).toFixed(1)} MB). Remove a picture or two and try again.`);
@@ -694,7 +698,6 @@
 
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (form.querySelector('[name="_honey"]').value) return;
       for (const el of form.querySelectorAll("[required]")) {
         if (!el.value.trim()) { el.focus(); showNote("Please fill in the fields marked *.", true); return; }
       }
@@ -898,7 +901,7 @@
     document.querySelectorAll("[data-bind]").forEach((el) => {
       const v = get(Site.content, el.dataset.bind) || "";
       el.textContent = v;
-      if (el.dataset.bindHref === "mailto") el.href = "mailto:" + v;
+      if (el.dataset.bindHref === "mailto") { el.href = "#/order"; el.title = "Send us a request"; }   // opens our form, never the visitor's own email app
       if (el.dataset.bindHref === "tel") el.href = "tel:" + v.replace(/[^\d+]/g, "");
       if (el.dataset.bindHref) el.hidden = !v;
     });

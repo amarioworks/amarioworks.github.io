@@ -804,3 +804,6 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .pc-ed .seg { margin: 0; }
 /* sections further down the page are only laid out when they come near the screen */
 #app > section:nth-of-type(n+4) { content-visibility: auto; contain-intrinsic-size: auto 700px; }
+#pv-note { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 90; width: min(440px, calc(100vw - 28px)); display: grid; gap: 8px; justify-items: start; padding: 18px 48px 18px 20px; border-radius: 18px; background: var(--card); color: var(--ink); border: 2px solid var(--accent); box-shadow: 0 18px 50px rgba(0, 0, 0, .35); font-size: 14px; text-transform: uppercase; }
+#pv-note button { position: absolute; top: 10px; right: 12px; border: 0; background: none; color: var(--ink); font-size: 18px; padding: 6px; cursor: pointer; }
+.contact-lines .em { user-select: all; overflow-wrap: anywhere; }
