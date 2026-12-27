@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Sent</title></head>
+<body><script>
+// The email service opens this page when a request has gone through. It tells the site that sent it.
+var k = new URLSearchParams(location.search).get("k");
+if (window.parent !== window) window.parent.postMessage({ awSent: k }, location.origin); else location.replace("./#/thanks/order");
+</script></body></html>

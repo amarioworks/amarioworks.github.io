@@ -1176,7 +1176,7 @@
           "Settings (for PhotoCarve)": JSON.stringify(settings),
         },
         files,
-      });
+      }); busy("");
     } catch (err) {
       btn.disabled = false; btn.innerHTML = 'Send my carving design <span class="arr">→</span>'; busy("");
       say(err.message, true);

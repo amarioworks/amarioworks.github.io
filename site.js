@@ -563,6 +563,16 @@
   }
 
   function thanksPage(r) {
+    const j = Site.outbox;
+    if (j && j.state !== "sent") {
+      const bad = j.state === "failed";
+      return `<div class="wrap thanks fade-in" aria-live="polite">
+      <div class="tick${bad ? " bad" : ""}">${bad ? "!" : '<div class="spin" style="margin:0"></div>'}</div>
+      <h1>${bad ? "We couldn't confirm it was sent." : "Sending your request…"}</h1>
+      <p>${bad ? "Tap the button to finish sending. If it did go through the first time, we'll just get it twice." : j.state === "slow" ? "Still going. The connection is slow, so please keep this page open a little longer." : "This can take a moment. You can look around the site while it sends, just keep it open."}</p>
+      <div class="hero-actions" style="justify-content:center">${bad ? `<button type="button" class="btn" data-resend>Finish sending</button>` : `<a class="btn ghost" href="#/work">See our work while you wait</a>`}</div>
+    </div>`;
+    }
     return `<div class="wrap thanks fade-in">
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
@@ -618,7 +628,7 @@
     if (s.formEndpoint) return s.formEndpoint;
     return s.email ? `https://formsubmit.co/${s.email.trim()}` : "";
   };
-  Site.shrinkImage = async function (file, max = 1800, quality = 0.84) {
+  Site.shrinkImage = async function (file, max = 1600, quality = 0.8) {
     let bmp;
     try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
     catch {
@@ -643,13 +653,15 @@
     const total = files.reduce((n, f) => n + f.blob.size, 0);
     if (total > Site.MAX_ATTACH) throw new Error(`The attachments are too big to email (${(total / 1048576).toFixed(1)} MB). Remove a picture or two and try again.`);
     if (files.length && typeof DataTransfer === "undefined") throw new Error("This browser can't attach files. Please email us the pictures instead.");
+    if (Site.outbox && (Site.outbox.state === "sending" || Site.outbox.state === "slow")) throw new Error("Your last request is still sending. Please wait a moment and try again.");
     const form = document.createElement("form");
     form.method = "POST"; form.action = endpoint; form.enctype = "multipart/form-data"; form.hidden = true; form.acceptCharset = "UTF-8";
     const add = (name, value) => { const i = document.createElement("input"); i.type = "hidden"; i.name = name; i.value = value; form.appendChild(i); };
     add("_subject", subject);
     add("_template", "table");
     add("_captcha", "false");
-    add("_next", location.origin + location.pathname + "#/thanks" + (thanks ? "/" + thanks : ""));
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7), page = "#/thanks/" + (thanks || "order"), next = location.origin + location.pathname.replace(/[^/]*$/, "");
+    add("_next", `${next}sent.html?k=${id}`);
     for (const [k, v] of Object.entries(fields)) if (v != null && String(v).trim() !== "") add(k, String(v));
     if (fields.email) add("_replyto", fields.email);
     files.forEach((f, n) => {
@@ -657,9 +669,31 @@
       const dt = new DataTransfer(); dt.items.add(new File([f.blob], f.name, { type: f.blob.type || "application/octet-stream" }));
       inp.files = dt.files; form.appendChild(inp);
     });
-    document.body.appendChild(form);
-    form.submit();
+    // Send in the background, in a frame nobody sees, so the customer isn't stuck waiting. The email service opens our own
+    // sent.html when it is done, and only then do we say it arrived.
+    const box = document.createElement("iframe"); box.name = "aw-send-" + id; box.title = "Sending"; box.setAttribute("aria-hidden", "true"); box.tabIndex = -1; box.className = "send-frame";
+    const job = (Site.outbox = { id, page, state: "sending" }); let odd = 0;
+    const slow = setTimeout(() => set("slow"), 20000), late = setTimeout(() => set("failed"), 180000);
+    const stop = () => { clearTimeout(slow); clearTimeout(late); clearTimeout(odd); window.removeEventListener("message", hear); };
+    const set = (st) => { if (job.state === "sent" || job.state === st || (job.state === "failed" && st !== "sent")) return; job.state = st; if (st === "sent") { stop(); setTimeout(() => { box.remove(); form.remove(); }, 0); } showOutbox(); };
+    const hear = (e) => { if (e.origin === location.origin && e.data && e.data.awSent === id) set("sent"); };
+    window.addEventListener("message", hear);
+    box.addEventListener("load", () => { let at = null; try { at = box.contentWindow.location.href; } catch (err) { /* the email service's own page */ } if (at && !/^https?:/.test(at)) return; clearTimeout(odd); odd = setTimeout(() => set("failed"), 12000); });
+    job.again = () => { stop(); form.target = "_self"; form.querySelector('[name="_next"]').value = location.origin + location.pathname + page; Site.outbox = null; form.submit(); };
+    document.body.append(box, form); form.target = box.name; form.submit();
+    location.hash = page; showOutbox();
   };
+  // tell the customer how it's going: on the thank-you page, or in a small note if they moved on
+  function showOutbox() {
+    const j = Site.outbox, old = document.getElementById("send-note"); if (old) old.remove(); if (!j) return;
+    if (parseRoute().view === "thanks") { if (Site.route && Site.route.view === "thanks") { const y = scrollY; Site.render(); window.scrollTo({ top: y, left: 0, behavior: "instant" }); } return; }
+    const d = document.createElement("div"); d.id = "send-note"; d.setAttribute("role", "status");
+    d.innerHTML = j.state === "sent" ? "<b>✓ Sent. Thank you!</b>" : j.state === "failed" ? `<b>We couldn't confirm your request was sent.</b><button type="button" class="btn small" data-resend>Finish sending</button>` : `<div class="spin"></div><b>Sending your request… keep the site open.</b>`;
+    document.body.appendChild(d); if (j.state === "sent") setTimeout(() => d.remove(), 6000);
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-resend]") && Site.outbox && Site.outbox.again) { e.target.closest("[data-resend]").disabled = true; Site.outbox.again(); } });
+  window.addEventListener("hashchange", () => { const j = Site.outbox; if (j && j.state === "sent") { if (parseRoute().view !== "thanks") Site.outbox = null; } else if (j && parseRoute().view !== "thanks") setTimeout(showOutbox, 0); else { const n = document.getElementById("send-note"); if (n) n.remove(); } });
+  window.addEventListener("beforeunload", (e) => { const j = Site.outbox; if (j && (j.state === "sending" || j.state === "slow")) { e.preventDefault(); e.returnValue = ""; } });
 
   function wireOrderForm() {
     const form = document.getElementById("order-form");
@@ -712,7 +746,7 @@
         Site.sendOrder({
           subject: `New order request: ${fields["Project type"]} from ${fields.Name}`,
           fields, files: pics.map((p) => ({ blob: p.blob, name: p.name })),
-        });
+        }); Site.loading(false);
       } catch (err) {
         btn.disabled = false; btn.innerHTML = 'Send request <span class="arr">→</span>'; Site.loading(false);
         showNote(err.message, true);
@@ -884,7 +918,7 @@
     document.title = r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Custom order · ${Site.content.site.name}` : r.view === "work" ? `Our work · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
     const viewKey = r.view + (r.mode || "") + (r.cat || "") + (r.item || "");
     if (r.view === "home" && r.anchor) document.getElementById(r.anchor)?.scrollIntoView();
-    else if (viewKey !== lastView) window.scrollTo(0, 0);
+    else if (viewKey !== lastView) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     lastView = viewKey;
     reveal();
     Site.afterRender.forEach((fn) => fn(r));

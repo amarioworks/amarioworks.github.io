@@ -820,7 +820,7 @@
         subject = `New cutting board request: ${inch(S.W)} × ${inch(S.H)} ${PATTERNS[S.pattern].toLowerCase()} from ${f.name.trim()}`;
       }
       btn.textContent = "Sending…";
-      Site.sendOrder({ subject, fields, files, thanks: tag });
+      Site.sendOrder({ subject, fields, files, thanks: tag }); busy("");
     } catch (err) {
       btn.disabled = false; btn.innerHTML = 'Send my design <span class="arr">→</span>'; busy("");
       say(err.message, true);
