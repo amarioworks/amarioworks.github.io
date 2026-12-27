@@ -595,7 +595,7 @@
     const h = Float32Array.from(h0), u = Math.min(W, H), dx = W / (nx - 1), up = S.from !== "shapes" && items.some((t) => !t.cut) ? 0.7 : 1, floor = items.some((t) => t.cut) ? 0.3 : 0; if (up < 1 || floor) for (let k = 0; k < h.length; k++) h[k] = floor + (up - floor) * h[k];
     for (const t of items) {
       let g = t.g; const hh = t.h * u, ww = hh * g.n / g.m, cx = t.x * W, cy = t.y * H, c = Math.cos(t.rot || 0), s = Math.sin(t.rot || 0), ex = (Math.abs(ww * c) + Math.abs(hh * s)) / 2, ey = (Math.abs(ww * s) + Math.abs(hh * c)) / 2; while (g.m * dx / hh > 2.2 && Math.min(g.n, g.m) > 24) g = smaller(g);
-      const { n, m } = g, i0 = Math.max(0, Math.ceil((cx - ex) / dx)), i1 = Math.min(nx - 1, Math.floor((cx + ex) / dx)), j0 = Math.max(0, Math.ceil((cy - ey) / dx)), j1 = Math.min(ny - 1, Math.floor((cy + ey) / dx)), hi = Math.min(1, t.hi), lo = hi * 0.39, sink = 0.34 * hi;
+      const { n, m } = g, i0 = Math.max(0, Math.ceil((cx - ex) / dx)), i1 = Math.min(nx - 1, Math.floor((cx + ex) / dx)), j0 = Math.max(0, Math.ceil((cy - ey) / dx)), j1 = Math.min(ny - 1, Math.floor((cy + ey) / dx)), top = Math.min(1, t.hi), hi = S.from === "shapes" ? 0.1 + 0.9 * top : top, lo = hi * 0.39, sink = 0.34 * top;
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const X = i * dx - cx, Y = j * dx - cy; let a = (X * c + Y * s) / ww + 0.5; const b = 0.5 - (Y * c - X * s) / hh; if (a < 0 || a > 1 || b < 0 || b > 1) continue; if (t.flip) a = 1 - a;
         const A = a * (n - 1), B = b * (m - 1), p = Math.min(n - 2, A | 0), q = Math.min(m - 2, B | 0), fa = A - p, fb = B - q, k = q * n + p, v = (g.H[k] * (1 - fa) + g.H[k + 1] * fa) * (1 - fb) + (g.H[k + n] * (1 - fa) + g.H[k + n + 1] * fa) * fb, z = j * nx + i;
@@ -618,7 +618,7 @@
     if (!S.pic) { rebuild(false); return; } S.stale = true; if (S.view === "arrange") { paintArrange(); return; }
     clearTimeout(pieceTimer); pieceTimer = setTimeout(freshen, now ? 0 : 130);
   }
-  function freshen() { clearTimeout(pieceTimer); if (!S.stale || !S.pic) return; S.stale = false; putFrame(); buildPreview(true); drawMinis(); }
+  function freshen() { clearTimeout(pieceTimer); if (!S.stale || !S.pic) return; S.stale = false; putFrame(); buildPreview(true); drawMinis(); updateSummary(); }
 
   /* ---------- arrange: the board seen flat from the front; drag, size and turn the pieces ---------- */
   const A = { raf: 0, low: null };
@@ -840,12 +840,12 @@
   }
   // sets the finished picture into its frame (quick, so trying frames doesn't run the AI again)
   function putFrame() {
-    const c = cfg(), { nx, ny, dx, W, H } = S.pic, h = (S.comp = compose(S.pic.h, nx, ny, W, H, S.from === "shapes" ? c.soften : 0)), F = FRAMES[S.frame.k];
-    if (!F.h) { const Z = new Float32Array(h.length); for (let k = 0; k < Z.length; k++) Z[k] = (h[k] - 1) * c.depth; Object.assign(S, { Z, H01: h, nx, ny, dx, gW: W, gH: H }); return; }
+    const c = { ...cfg() }; if (S.from === "shapes") c.depth /= 0.9; const { nx, ny, dx, W, H } = S.pic, h = (S.comp = compose(S.pic.h, nx, ny, W, H, S.from === "shapes" ? c.soften : 0)), F = FRAMES[S.frame.k]; let hi = -9, lo = 9; for (let k = 0; k < h.length; k++) { if (h[k] > hi) hi = h[k]; if (h[k] < lo) lo = h[k]; } S.cutIn = (hi - lo) * c.depth;      // the highest point is the top of the board, so the finished piece is exactly as thick as the board; cutIn: how deep it is really cut
+    if (!F.h) { const Z = new Float32Array(h.length); for (let k = 0; k < Z.length; k++) Z[k] = (h[k] - hi) * c.depth; const H01 = hi === 1 ? h : h.map((v) => v + 1 - hi); Object.assign(S, { Z, H01, nx, ny, dx, gW: W, gH: H }); return; }
     const m = Math.max(3, Math.round(S.frame.w / dx)), w = m * dx, NX = nx + 2 * m, NY = ny + 2 * m, Z = new Float32Array(NX * NY), H01 = new Float32Array(NX * NY), oval = S.shape === "oval", amp = S.frame.h + 0.55 * c.depth;
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
       const k = j * NX + i, v = frameAt(F, oval, W, H, w, (i - m) * dx, (j - m) * dx);
-      Z[k] = v == null ? (h[(j - m) * nx + i - m] - 1) * c.depth - S.frame.h : -(1 - Math.min(1, Math.max(0, v))) * amp;
+      Z[k] = v == null ? (h[(j - m) * nx + i - m] - hi) * c.depth - S.frame.h : -(1 - Math.min(1, Math.max(0, v))) * amp;
       H01[k] = 1 + Z[k] / c.total;
     }
     Object.assign(S, { Z, H01, nx: NX, ny: NY, dx, gW: W + 2 * w, gH: H + 2 * w });
@@ -1006,8 +1006,8 @@
   /* ---------- outputs for the order email ---------- */
   // the carving as one real solid: a smooth surface with flat sides and back
   async function stepBlob() {
-    await loadScript("step.js"); const c = cfg(), k = Math.min(1, 240 / Math.max(S.nx, S.ny)), nx = Math.max(8, Math.round(S.nx * k)), ny = Math.max(8, Math.round(S.ny * k)), F = window.StepFile.Step("AMARIOWORKS Carving"), dx = S.gW / (S.nx - 1);
-    F.relief("Carving", k < 1 ? resample(S.Z, S.nx, S.ny, nx, ny) : S.Z, nx, ny, S.gW, dx * (S.ny - 1), -Math.abs(c.stock)); return F.file();
+    await loadScript("step.js"); const c = cfg(), k = Math.min(1, 240 / Math.max(S.nx, S.ny)), nx = Math.max(8, Math.round(S.nx * k)), ny = Math.max(8, Math.round(S.ny * k)), F = window.StepFile.Step("AMARIOWORKS Carving"), fw = S.frame.k === "none" ? 0 : S.frame.w;
+    F.relief("Carving", k < 1 ? resample(S.Z, S.nx, S.ny, nx, ny) : S.Z, nx, ny, S.W + 2 * fw, S.H + 2 * fw, -Math.abs(c.stock)); return F.file();
   }
   function heightPng() {
     return new Promise((res) => {
@@ -1150,7 +1150,7 @@
           Frame: S.frame.k === "none" ? "No frame" : `${FRAMES[S.frame.k].label}, ${inch(S.frame.w)} wide, ${inch(S.frame.h)} above the picture, carved from the same board`, "Finished size": fullSize(),
           ...(S.items.length ? { "Pieces on the board": pieceList() } : {}),
           Wood: WOODS[S.wood].label, ...(S.from === "shapes" ? {} : { Style: STYLES[S.style].label }), Shape: SHAPES[S.shape],
-          "Relief depth": `${inch(c.depth)} deep${c.total > c.depth ? ` (${inch(c.total)} with the frame)` : ""}, on a ${inch(c.stock)} board`,
+          "Board thickness": `${inch(c.stock)} (finished thickness at the highest point)`, "Relief depth": `${inch(S.cutIn)} deep${S.frame.k !== "none" && S.frame.h ? `, ${inch(S.cutIn + S.frame.h)} below the top of the frame` : ""}`,
           "Depth from": S.from === "shapes" ? "Built-in pieces" : S.depthBy === "hd" ? "HD AI (Depth Anything V2 Large) + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo brightness",
           Notes: f.notes.trim(),
           "Files attached": files.map((x) => x.name).join(", "),
@@ -1175,7 +1175,7 @@
       ${S.frame.k === "none" ? "" : `<div><span>Finished size</span><b>${fullSize()}</b></div>`}
       <div><span>Wood</span><b>${esc(WOODS[S.wood].label)}</b></div>
       ${S.items.length ? `<div><span>Pieces</span><b>${S.items.length}</b></div>` : ""}
-      <div><span>Carved depth</span><b>${inch(c.depth)} on a ${inch(c.stock)} board</b></div>
+      <div><span>Board thickness</span><b>${inch(c.stock)}</b></div><div><span>Carved depth</span><b>${inch(S.cutIn == null ? c.depth : S.cutIn)}</b></div>
       <div><span>3D from</span><b>${S.Z ? (S.from === "shapes" ? "Pieces you arranged" : S.depthBy === "hd" ? "HD AI + photo detail" : S.usedAI ? "On-device AI + photo detail" : "Photo light & dark") : "—"}</b></div>`;
   }
   function paintControls() {

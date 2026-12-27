@@ -769,7 +769,7 @@
     const rows = S.kind === "sign" && S.cut
       ? [["Type", "Letters only, no board"], ["Overall size", cutSize().map((v) => inch(v)).join(" × ")], ["Thickness", inch(S.T)], ["Wood", WOODS[S.wood].label], ["Finish", PAINTS[S.paint].color ? PAINTS[S.paint].label + " paint" : "Bare wood"], ["Stands", standText()], ["Cut as", piecesText()]]
       : S.kind === "sign"
-      ? [["Size", `${inch(S.W)} × ${inch(S.H)}`], ["Wood", WOODS[S.wood].label], ["Letters", `${S.style === "engrave" ? "Engraved" : "Raised"}, ${inch(S.depth)} deep`], ["Paint", PAINTS[S.paint].label]]
+      ? [["Size", `${inch(S.W)} × ${inch(S.H)}`], ["Board thickness", inch(S.T)], ["Wood", WOODS[S.wood].label], ["Letters", `${S.style === "engrave" ? "Engraved" : "Raised"}, ${inch(S.depth)} deep`], ["Paint", PAINTS[S.paint].label]]
       : [["Size", `${inch(S.W)} × ${inch(S.H)} × ${inch(S.T)}`], ["Pattern", PATTERNS[S.pattern]], ["Juice groove", S.groove ? "Yes" : "No"], ["Engraving", S.items.length ? `${S.items.filter((i) => i.type === "text").length} text, ${S.items.filter((i) => i.type === "img").length} picture` : "None"]];
     s.innerHTML = rows.map(([a, b]) => `<div><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join("");
     const jn = $("dz-join"); if (jn) { jn.classList.toggle("ok", S._parts === 1); jn.textContent = S._parts === 1 ? "✓ Everything is joined into 1 solid piece." : `${piecesText()}. ${S._parts ? "Overlap them to join them. In Arrange, loose pieces are outlined in red." : ""}`; }
@@ -830,13 +830,15 @@
       <div><h3><i>3</i>Size &amp; shape</h3>
         <div class="row2"><label class="fld">Width (inches)<input id="dz-w" type="number" min="4" max="96" step="0.5" value="${S.W}"></label><label class="fld">Height (inches)<input id="dz-h" type="number" min="3" max="48" step="0.5" value="${S.H}"></label></div>
         <div class="chips" style="margin-top:12px">${Object.entries(SHAPE_NAMES.sign).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
+        <div class="adj-label" style="margin:14px 0 8px">Board thickness</div>
+        <div class="chips">${[0.5, 0.75, 1, 1.25, 1.5].map((t) => chip("T", String(t), inch(t), t === S.T)).join("")}</div>
       </div>
       <div><h3><i>4</i>Carving style</h3>
         <div class="chips">${chip("style", "engrave", "Engraved letters", S.style === "engrave")}${chip("style", "raised", "Raised letters", S.style === "raised")}</div>
         <div class="chips" style="margin-top:10px">${chip("border", "1", "With border", S.border)}${chip("border", "0", "No border", !S.border)}</div>
         <div class="adj-label" style="margin:14px 0 8px">Paint ${S.style === "engrave" ? "inside the letters" : "on the background"}</div>
         <div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, v.label, k === S.paint, v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "")).join("")}</div>
-        <label class="range" style="margin-top:14px"><span>Carving depth</span><output id="dz-depth-o">${inch(S.depth)}</output><input type="range" id="dz-depth" min="0.05" max="0.5" step="0.01" value="${S.depth}"></label>
+        <label class="range" style="margin-top:14px"><span>Carving depth</span><output id="dz-depth-o">${inch(S.depth)}</output><input type="range" id="dz-depth" min="0.05" max="${Math.min(0.5, S.T - 0.125)}" step="0.01" value="${S.depth}"></label>
       </div>
       <div><h3><i>5</i>Wood &amp; finish</h3>
         <div class="chips">${SIGN_WOODS.map((w) => chip("wood", w, WOODS[w].label, w === S.wood, sw(w))).join("")}</div>
@@ -1000,12 +1002,12 @@
       else if (g === "join") S.join = k === "1";
       else if (g === "stand") { S.stand = k; keep = false; }
       else if (g === "cut") {
-        S.cut = k === "1"; S._hit = null; S._maps = null; keep = false;
+        S.cut = k === "1"; if (!S.cut) { if (S.T < 0.5) S.T = 0.75; S.depth = Math.min(S.depth, S.T - 0.125); } S._hit = null; S._maps = null; keep = false;
         if (S.cut && !S._cutSeen) { S._cutSeen = true; S.paint = "none"; }     // bare wood to start; paint covers the whole letter here
         setView(view);
       }
       else if (g === "groove") S.groove = k === "1";
-      else if (g === "T") { S.T = parseFloat(k); keep = false; }
+      else if (g === "T") { S.T = parseFloat(k); if (S.kind === "sign" && !S.cut) S.depth = Math.min(S.depth, S.T - 0.125); keep = false; }
       else redraw = false;
       if (!redraw) return;
       rerenderControls();
