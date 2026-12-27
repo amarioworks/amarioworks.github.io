@@ -1027,6 +1027,11 @@
     for (let q = 0; q < n; q++) { const [i1, j1] = loop[q], [i2, j2] = loop[(q + 1) % n], a = P(i1, j1), b = P(i2, j2), a2 = [a[0], a[1], zb], b2 = [b[0], b[1], zb]; tri(a, a2, b2); tri(a, b2, b); tri([cx, cy, zb], b2, a2); }
     return new Blob([buf], { type: "model/stl" });
   }
+  // the carving as one real solid: a smooth surface with flat sides and back
+  async function stepBlob() {
+    await loadScript("step.js"); const c = cfg(), k = Math.min(1, 280 / Math.max(S.nx, S.ny)), nx = Math.max(8, Math.round(S.nx * k)), ny = Math.max(8, Math.round(S.ny * k)), F = window.StepFile.Step("AMARIOWORKS Carving"), dx = S.gW / (S.nx - 1);
+    F.relief("Carving", k < 1 ? resample(S.Z, S.nx, S.ny, nx, ny) : S.Z, nx, ny, S.gW, dx * (S.ny - 1), -Math.abs(c.stock)); return F.file();
+  }
   function heightPng() {
     return new Promise((res) => {
       const cv = document.createElement("canvas"); cv.width = S.nx; cv.height = S.ny;
@@ -1153,6 +1158,7 @@
         ...(S.from !== "shapes" && S.photoBlob ? [{ blob: S.photoBlob, name: `${base}-photo.jpg` }] : []),
         { blob: preview, name: `${base}-3d-preview.jpg` },
         { blob: hm, name: `${base}-heightmap.png` },
+        { blob: await stepBlob(), name: `${base}-solid.step` },
         { blob: stl, name: `${base}-relief.stl` },
       ];
       const total = files.reduce((n, x) => n + x.blob.size, 0);
@@ -1381,6 +1387,6 @@
       updateSummary();
     },
     unmount() { ro && ro.disconnect(); ro = null; el = null; },
-    _state: S,
+    _state: S, _step: stepBlob,
   };
 })();

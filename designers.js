@@ -287,7 +287,7 @@
     cm.x.save(); cm.x.setTransform(1, 0, 0, 1, 0, 0); cm.x.drawImage(ink.cv, 0, 0); cm.x.globalCompositeOperation = "source-in"; cm.x.drawImage(face, 0, 0); cm.x.restore();
     const out = outline("rect", W, H), shp = new Path2D(); shp.rect(0, 0, W, H);
     const m = { cut: true, cm, face, ink, out, shp };
-    if (parts) { m.parts = parts; S._parts = parts.length; S._bar = lay.bar || null; }
+    if (parts) { m.parts = parts; m.whole = ink; S._parts = parts.length; S._bar = lay.bar || null; }
     return m;
   }
   // ties loose bits (the dot on an i, the gap between two words) to their nearest neighbour with a short neck of wood
@@ -313,7 +313,7 @@
     return parts;
   }
   // follows the edge of the merged shape and returns its solid pieces: [{ outer: [[x,y]…], holes: […] }] in inches
-  function traceParts({ cv, x, k }) {
+  function traceParts({ cv, x, k }, every) {      // every: keep all points, for fitting smooth curves
     const w0 = cv.width, h0 = cv.height, d = x.getImageData(0, 0, w0, h0).data, w = w0 + 2, h = h0 + 2;
     const A = (i, j) => (i < 1 || j < 1 || i > w0 || j > h0) ? 0 : d[((j - 1) * w0 + i - 1) * 4 + 3];
     const T = 127.5, next = new Map(), pt = new Map();
@@ -342,7 +342,7 @@
       const ar = area(p); if (p.length < 4 || Math.abs(ar) < small) continue;
       let far = 0, fd = 0; for (let i = 1; i < p.length; i++) { const v = Math.hypot(p[i][0] - p[0][0], p[i][1] - p[0][1]); if (v > fd) { fd = v; far = i; } }
       const keep = new Uint8Array(p.length); keep[0] = keep[far] = 1; thin(p, 0, far, 0.22, keep); thin(p, far, p.length, 0.22, keep);
-      const o = p.filter((_, i) => keep[i]).map(([a, b]) => [(a - 0.5) / k, (h0 - (b - 0.5)) / k]);
+      const o = p.filter((_, i) => every || keep[i]).map(([a, b]) => [(a - 0.5) / k, (h0 - (b - 0.5)) / k]);
       if (o.length > 2) (ar < 0 ? solid : holes).push(o);
     }
     const parts = solid.map((outer) => ({ outer, holes: [], a: Math.abs(area(outer)) })).sort((a, b) => a.a - b.a);
@@ -429,12 +429,19 @@
     face(top, edge, root, zb); for (const p of parts) { face(top, p.outer, p.holes, p.z); wall(top, p.outer, p.z, zb); for (const h of p.holes) wall(top, h, zb, p.z); } for (const r of rims) face(top, r.h, r.kids, zb);
     wall(side, edge, zb, -T); face(side, edge, [], -T, true); return { top, side };
   }
-  function lettersSolid() {      // letters only: every piece is a closed block, plus the foot
-    const t = []; for (const p of S._maps.parts) { face(t, p.outer, p.holes, 0); face(t, p.outer, p.holes, -S.T, true); wall(t, p.outer, 0, -S.T); for (const h of p.holes) wall(t, h, -S.T, 0); }
-    if (S._bar && S.stand === "foot") { const [a, b, c, e] = S._bar, D = Math.max(S.footD, S.T), z1 = -S.T / 2 + D / 2, z0 = -S.T / 2 - D / 2, q = [[a - 0.01, b - 0.005], [c + 0.01, b - 0.005], [c + 0.01, e], [a - 0.01, e]]; face(t, q, [], z1); face(t, q, [], z0, true); wall(t, q, z1, z0); }
-    return t;
+  // the same shape as real solids, with smooth curves instead of facets
+  async function stepFile() {
+    await Site.loadScript("step.js"); const Q = window.StepFile, m = S._maps, T = S.T, name = S.kind === "board" ? "Cutting board" : S.cut ? "Letters" : "Sign", F = Q.Step(`AMARIOWORKS ${name}`), fit = (l, k) => Q.ccw(Q.loop(l, 1 / k)), good = (s) => s.length > 1 && Math.abs(Q.area(s)) > 1e-4;
+    if (S.cut) {
+      traceParts(m.whole, true).reverse().forEach((p, i) => { const o = fit(p.outer, m.whole.k); if (!good(o)) return; const B = F.body(`${name} ${i + 1}`); B.block(o, p.holes.map((h) => fit(h, m.whole.k)).filter(good), -T, 0); B.done(); });
+      if (S._bar && S.stand === "foot") { const [a, b, c, e] = S._bar, D = Math.max(S.footD, T), B = F.body("Foot"); B.block(Q.poly([[a, b], [c, b], [c, e], [a, e]]), [], -T / 2 - D / 2, -T / 2 + D / 2); B.done(); }
+      return F.file();
+    }
+    const B = F.body(name), edge = Q.ccw(Q.ring(m.out)), zb = m.base, parts = m.levels.flatMap((l) => traceParts(l.mask, true).map((p) => ({ z: l.z, a: p.a, probe: p.outer[0], outer: fit(p.outer, l.mask.k), holes: p.holes.map((h) => ({ raw: h, a: Math.abs(signed(h)), s: fit(h, l.mask.k), kids: [] })).filter((h) => good(h.s)) }))).filter((p) => good(p.outer));
+    const rims = parts.flatMap((p) => p.holes).sort((a, b) => a.a - b.a), root = []; for (const p of parts) { const r = rims.find((q) => q.a > p.a && holds(q.raw, p.probe)); (r ? r.kids : root).push(p.outer); }
+    B.flat(edge, root, zb); for (const p of parts) { B.flat(p.outer, p.holes.map((h) => h.s), p.z); B.wall(p.outer, p.z, zb); for (const h of p.holes) { B.wall(h.s, zb, p.z); B.flat(h.s, h.kids, zb); } }
+    B.wall(edge, zb, -T); B.flat(edge, [], -T, true); B.done(); return F.file();
   }
-  const stlFile = () => { if (S.cut) return Site.stl([lettersSolid()]); const g = S._solid; return Site.stl([g.top, g.side]); };
 
   function initGL() {
     if (R3.r) return;
@@ -715,9 +722,9 @@
       const tag = S.kind === "sign" ? "sign" : "cutting-board";
       const files = [{ blob: preview, name: `${tag}-3d-preview.jpg` }, { blob: mock, name: `${tag}-layout.png` }, { blob: art, name: `${tag}-cut-artwork.png` }];
       if (S.kind === "sign" && S.cut) files.push({ blob: cutSvg(), name: "sign-cut-outline.svg" });
-      files.push({ blob: stlFile(), name: `${tag}-3d.stl` });
+      files.push({ blob: await stepFile(), name: `${tag}-3d.step` });
       S.items.filter((i) => i.type === "img" && i.blob).slice(0, 4).forEach((i, n) => files.push({ blob: i.blob, name: `customer-picture-${n + 1}.jpg` }));
-      const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "3D file": `${tag}-3d.stl, true size in inches`, "Files attached": files.map((x) => x.name).join(", ") };
+      const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "3D file": `${tag}-3d.step, a real solid at true size`, "Files attached": files.map((x) => x.name).join(", ") };
       const list = S.items.map((it, n) => ({ it, r: (S._hit || {})["item" + n] })).filter((o) => o.r).map(({ it, r }, n) => `${n + 1}. ${it.type === "text" ? `Text "${it.text}" (${FONTS[it.font].label})` : `${it.g ? "Shape" : "Picture"}: ${it.name}`}, ${inch(r[2] - r[0])} × ${inch(r[3] - r[1])}, centre ${inch((r[0] + r[2]) / 2)} from left and ${inch((r[1] + r[3]) / 2)} from bottom`).join(" | ") || "None";
       let fields, subject;
       if (S.kind === "sign") {
@@ -1024,6 +1031,6 @@
       rebuild(false);
     },
     unmount() { ro && ro.disconnect(); ro = null; el = null; job++; },
-    _state: () => S, _stl: stlFile,
+    _state: () => S, _step: stepFile,
   };
 })();

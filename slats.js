@@ -289,17 +289,16 @@
     }
     o.push("0", "ENDSEC", "0", "EOF"); return new Blob([o.join("\r\n") + "\r\n"], { type: "application/dxf" });
   }
-  function stl() {      // the whole wall, standing up (Z is height): each slat is its own closed block, plus the back panel
-    const t = [], v = S.dir === "v", h = S.t / 2, at = (s, c, d) => v ? [c, -d, s] : [s, -d, c], tri = (a, b, c) => { v ? t.push(...a, ...c, ...b) : t.push(...a, ...b, ...c); };
+  async function step() {      // the whole wall, standing up (Z is height): every slat is its own solid, named by its number, plus the back panel
+    await Site.loadScript("step.js"); const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2;
     for (const p of stats.list) {
-      const P = p.pts, keep = new Uint8Array(P.length), st = [[0, P.length - 1]]; keep[0] = keep[P.length - 1] = 1;      // leave out points on straight runs
-      while (st.length) { const [a, b] = st.pop(), [s0, d0] = P[a], [s1, d1] = P[b]; let m = 0.006, k = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(P[i][1] - d0 - (d1 - d0) * (P[i][0] - s0) / (s1 - s0)); if (e > m) { m = e; k = i; } } if (k > 0) { keep[k] = 1; st.push([a, k], [k, b]); } }
-      const Q = P.filter((_, i) => keep[i]), n = Q.length, q = Q.map(([s, d]) => [at(s, p.c - h, 0), at(s, p.c + h, 0), at(s, p.c + h, d), at(s, p.c - h, d)]);
-      for (let i = 0; i < n - 1; i++) for (let k = 0; k < 4; k++) { const a = q[i][k], b = q[i][(k + 1) % 4], c = q[i + 1][(k + 1) % 4], d = q[i + 1][k]; tri(a, b, c); tri(a, c, d); }
-      const [a, b, c, d] = q[0], [e, f, g, i] = q[n - 1]; tri(a, c, b); tri(a, d, c); tri(e, f, g); tri(e, g, i);
+      const s0 = p.pts[0][0], front = [], P = p.pts.map(([s, d]) => [s, d]), n = P.length - 1, straight = P.every(([s, d]) => Math.abs(d - P[0][1] - (P[n][1] - P[0][1]) * (s - s0) / p.len) < 0.003);
+      if (straight) front.push([P[n], P[0]]); else Q.smoothRun(P.slice().reverse(), S.models.length ? 0.02 : 0.006, front);
+      for (const c of front) if (c.length === 4) for (const [q, e, o] of [[c[1], c[0], c[3]], [c[2], c[3], c[0]]]) { const run = (o[0] - e[0]) / 2, x = q[0] - e[0]; if (x * run < 0) q[0] = e[0]; else if (Math.abs(x) > Math.abs(run)) { const f = run / x; q[0] = e[0] + x * f; q[1] = e[1] + (q[1] - e[1]) * f; } }      // a slat's front never doubles back
+      const a = [s0, 0], b = [P[n][0], 0], loop = [[a, b], [b, P[n]], ...front, [P[0], a]], B = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z]), w = v ? p.c : -p.c; B.block(loop, [], w - h, w + h); B.done();
     }
-    if (S.back !== "none") { const c = [0, 1].flatMap((z) => [[0, 0, z * S.H], [S.W, 0, z * S.H], [S.W, 0.5, z * S.H], [0, 0.5, z * S.H]]); for (const [a, b, d, e] of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) t.push(...c[a], ...c[b], ...c[d], ...c[a], ...c[d], ...c[e]); }
-    return Site.stl([t]);
+    if (S.back !== "none") { const B = F.body("Back panel", (x, y, z) => [x, -z, y]); B.block(Q.poly([[0, 0], [S.W, 0], [S.W, S.H], [0, S.H]]), [], -0.5, 0); B.done(); }
+    return F.file();
   }
   function shot() { return new Promise((res) => { draw(); R.r.flush(); const cv = R.r.domElement, o = document.createElement("canvas"), k = Math.min(1, 1600 / cv.width); o.width = cv.width * k; o.height = cv.height * k; const x = o.getContext("2d"); x.fillStyle = "#e9e4da"; x.fillRect(0, 0, o.width, o.height); x.drawImage(cv, 0, 0, o.width, o.height); o.toBlob(res, "image/jpeg", 0.88); }); }
   const itemText = (it) => `${it.name || (it.type === "tv" && it.size ? `${it.size}″ TV` : ITEMS[it.type].label)}: ${inch(it.w)} × ${inch(it.h)}, ${inch(it.x)} from the left, ${inch(it.y)} from the floor, ${it.mode === "cut" ? `slats stop ${inch(S.clear)} around it` : "slats run flat behind it"}`;
@@ -310,8 +309,8 @@
     const btn = $("sl-send"); btn.disabled = true; btn.textContent = "Preparing files…"; Site.loading(true);
     try {
       const keep = [R.yaw, R.pitch, R.dist, R.view]; view("angle"); const a = await shot(); view("front"); const b = await shot(); [R.yaw, R.pitch, R.dist] = keep; view(keep[3] || "angle", true); draw();
-      const P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }, { blob: stl(), name: "slat-wall-3d.stl" }, { blob: dxf(), name: "slat-profiles-inches.dxf" }]; let left = 5 * 1048576; for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
-      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": "slat-wall-3d.stl, true size in inches, every slat a separate block", Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, Depth: `${inch(S.min)} to ${inch(S.max)}`,
+      const P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }, { blob: await step(), name: "slat-wall-3d.step" }, { blob: dxf(), name: "slat-profiles-inches.dxf" }]; let left = 5 * 1048576; for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
+      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": "slat-wall-3d.step, real solids at true size, one per slat", Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, Depth: `${inch(S.min)} to ${inch(S.max)}`,
         Shape: P.label + (P.p.length ? ": " + P.p.map((k) => `${PARAMS[k][0]} ${S[k]}`).join(", ") : ""), Finish: FINISH[S.finish].label, "Back panel": BACK[S.back].label, ...Object.fromEntries(S.models.map((m, i) => [`3D shape ${i + 1}`, `${m.name}: ${inch(m.w)} × ${inch(modelH(m))}, sticks out ${inch(m.depth)}, center ${inch(m.x)} from the left and ${inch(m.y)} from the floor, turned ${m.yaw}°/${m.pitch}°/${m.roll}°, set back ${m.sink}%`])), "On the wall": S.items.map(itemText).join(" | ") || "Nothing", Material: `about ${stats.sheets} sheets`, Notes: f.notes.trim(), "Files attached": files.map((x) => x.name).join(", ") } });
     } catch (err) { btn.disabled = false; btn.innerHTML = 'Send my slat wall <span class="arr">→</span>'; say(err.message); }
     Site.loading(false);
@@ -499,6 +498,6 @@
       initGL(); render(); attach(); rebuild(false);
     },
     unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
-    _state: S, _dxf: () => dxf().text(), _stl: stl, _stats: () => stats,
+    _state: S, _dxf: () => dxf().text(), _step: step, _stats: () => stats,
   };
 })();
