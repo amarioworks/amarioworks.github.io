@@ -623,6 +623,16 @@
   /* ---------- sending orders by email (FormSubmit, or your own form address) ---------- */
   // Files are attached to the email. FormSubmit allows about 10 MB in total per message.
   Site.MAX_ATTACH = 9.5 * 1024 * 1024;
+  // a 3D file (binary STL, inches) from plain lists of triangle corners: opens in Rhino, Aspire, VCarve, Fusion, 3D Viewer…
+  Site.stl = (lists) => {
+    const T = lists.reduce((n, a) => n + a.length / 9, 0), buf = new ArrayBuffer(84 + 50 * T), dv = new DataView(buf), hdr = "AMARIOWORKS - units: inches"; let o = 84;
+    for (let i = 0; i < 80; i++) dv.setUint8(i, i < hdr.length ? hdr.charCodeAt(i) : 32); dv.setUint32(80, T, true);
+    for (const a of lists) for (let t = 0; t < a.length; t += 9) {
+      const ux = a[t + 3] - a[t], uy = a[t + 4] - a[t + 1], uz = a[t + 5] - a[t + 2], vx = a[t + 6] - a[t], vy = a[t + 7] - a[t + 1], vz = a[t + 8] - a[t + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z) || 1;
+      dv.setFloat32(o, x / l, true); dv.setFloat32(o + 4, y / l, true); dv.setFloat32(o + 8, z / l, true); for (let k = 0; k < 9; k++) dv.setFloat32(o + 12 + k * 4, a[t + k], true); o += 50;
+    }
+    return new Blob([buf], { type: "model/stl" });
+  };
   Site.orderEndpoint = () => {
     const s = Site.content.site;
     if (s.formEndpoint) return s.formEndpoint;

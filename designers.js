@@ -28,10 +28,9 @@
   /* ---------- state per designer (kept while you browse) ---------- */
   const STATES = {
     sign: {
-      kind: "sign", W: 24, H: 8, T: 0.75, shape: "rounded", font: "classic", style: "engrave", paint: "black", border: true, depth: 0.15,
+      kind: "sign", W: 24, H: 8, T: 0.75, shape: "rounded", style: "engrave", paint: "black", border: true, depth: 0.15,
       wood: "walnut", mount: "Indoors",
-      lines: [{ text: "THE AMARIO FAMILY", size: "L" }, { text: "EST. 2026", size: "S" }, { text: "", size: "S" }],
-      logo: null, logoName: "", logoPos: "left",
+      items: [{ type: "text", text: "THE AMARIO FAMILY", font: "classic", size: 2, x: 12, y: 4, auto: true }], sel: 0,     // auto: fills the sign until someone moves or resizes it
       cut: false, spacing: 0, thick: 0, join: false, stand: "none", barH: 0.75, footD: 2.5,             // cut: only the letters, no board behind them
       form: { name: "", email: "", phone: "", qty: "1", notes: "" },
     },
@@ -178,73 +177,29 @@
     const cx = bx + bw / 2, cy = by + bh / 2;
     return [cx - wIn / 2, cy - total / 2, cx + wIn / 2, cy + total / 2];
   }
-  // move/scale a text box by the customer's drag and size slider, keeping its centre on the board
-  function placeBox(bx, by, bw, bh) {
-    const sc = S.textScale || 1, off = S.textOff || [0, 0];
-    const cx = Math.min(S.W, Math.max(0, bx + bw / 2 + off[0])), cy = Math.min(S.H, Math.max(0, by + bh / 2 + off[1]));
-    return [cx - bw * sc / 2, cy - bh * sc / 2, bw * sc, bh * sc];
-  }
-
-  /* ---------- build the two maps: height (white = top of board) and colour ---------- */
+  /* ---------- the sign as seen from above, plus one clean mask of everything that is cut ---------- */
+  function tinted(src, color) { const t = document.createElement("canvas"); t.width = src.width; t.height = src.height; const x = t.getContext("2d"); x.drawImage(src, 0, 0); x.globalCompositeOperation = "source-in"; x.fillStyle = color; x.fillRect(0, 0, t.width, t.height); return t; }
+  const flat = (x, src) => { x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(src, 0, 0); x.restore(); };
   function signMaps(omit) {
     if (S.cut) return cutMaps(omit);
-    const { W, H } = S, k = Math.min(80, 2400 / Math.max(W, H));
-    const hm = inchCanvas(W, H, k), cm = inchCanvas(W, H, k);
-    const out = outline(S.shape, W, H), shp = canvasPath(out);
-    const margin = S.border ? Math.min(W, H) * 0.12 + 0.3 : Math.min(W, H) * 0.08 + 0.2;
-    // colour: wood everywhere
-    cm.x.save(); cm.x.setTransform(1, 0, 0, 1, 0, 0); grainRect(cm.x, 0, 0, cm.cv.width, cm.cv.height, WOODS[S.wood].color, 11, k / 40); cm.x.restore();
-    hm.x.fillStyle = "#fff"; hm.x.fillRect(0, 0, W, H);
-    const paint = PAINTS[S.paint].color;
-    // text box (leave room for a logo)
-    let bx = margin, by = margin, bw = W - 2 * margin, bh = (S.shape === "arch" ? H * 0.72 : H) - 2 * margin;
-    if (S.shape === "oval") { bx = W * 0.17; bw = W * 0.66; by = H * 0.2; bh = H * 0.6; }
-    let logoBox = null;
-    if (S.logo) {
-      if (S.logoPos === "left" && bw > bh * 1.6) { logoBox = [bx, by, bh, bh]; bx += bh * 1.1; bw -= bh * 1.1; }
-      else { const lh = bh * 0.45; logoBox = [bx + bw / 2 - lh / 2, by + bh - lh, lh, lh]; bh -= lh * 1.1; }
-    }
-    if (logoBox) {
-      const o = S.logoOff || [0, 0], sc = S.logoScale || 1, cx = logoBox[0] + logoBox[2] / 2 + o[0], cy = logoBox[1] + logoBox[3] / 2 + o[1];
-      const fit = Math.min(logoBox[2] / S.logo.width, logoBox[3] / S.logo.height), lw = S.logo.width * fit * sc * (S.logoSX || 1), lh = S.logo.height * fit * sc * (S.logoSY || 1);
-      logoBox = [cx - lw / 2, cy - lh / 2, lw, lh];
-    }
-    [bx, by, bw, bh] = placeBox(bx, by, bw, bh);
-    const hit = { logo: logoBox ? [logoBox[0], logoBox[1], logoBox[0] + logoBox[2], logoBox[1] + logoBox[3]] : null, text: null };
+    const { W, H } = S, k = Math.min(80, 2400 / Math.max(W, H)), hm = inchCanvas(W, H, k), cm = inchCanvas(W, H, k), ink = inchCanvas(W, H, k), pk = inchCanvas(W, H, k);
+    const out = outline(S.shape, W, H), shp = canvasPath(out), paint = PAINTS[S.paint].color, lay = cutLayout(ink.x), hit = {}, wood = (x) => { x.save(); x.setTransform(1, 0, 0, 1, 0, 0); grainRect(x, 0, 0, cm.cv.width, cm.cv.height, WOODS[S.wood].color, 11, k / 40); x.restore(); };
+    for (const key of Object.keys(lay)) { hit[key] = lay[key].rect; if (key !== omit) drawCut(ink.x, lay, key); }
     if (!omit) S._hit = hit;
-    const keepText = omit !== "text", keepLogo = omit !== "logo";
-    const drawLogo = (x, color) => {
-      if (!logoBox || !keepLogo) return;
-      const [lx, ly, lw, lh] = logoBox, im = S.logo, dw = lw, dh = lh;
-      // the logo canvas is black art on transparent: tint it
-      const t = document.createElement("canvas"); t.width = im.width; t.height = im.height;
-      const tx = t.getContext("2d"); tx.drawImage(im, 0, 0); tx.globalCompositeOperation = "source-in"; tx.fillStyle = color; tx.fillRect(0, 0, t.width, t.height);
-      x.save(); x.translate(lx + (lw - dw) / 2, ly + (lh - dh) / 2 + dh); x.scale(1, -1); x.drawImage(t, 0, 0, dw, dh); x.restore();
-    };
-    if (S.style === "engrave") {
-      // letters cut in; optional border groove
-      if (S.border) {
-        const ring = canvasPath(outline(S.shape, W, H, Math.min(W, H) * 0.07 + 0.15));
-        hm.x.lineWidth = Math.max(0.12, Math.min(W, H) * 0.018); hm.x.strokeStyle = "#000"; hm.x.stroke(ring);
-        cm.x.lineWidth = hm.x.lineWidth; cm.x.strokeStyle = paint || "rgba(40,22,12,.55)"; cm.x.stroke(ring);
-      }
-      if (keepText) hit.text = drawLines(hm.x, S.lines, S.font, bx, by, bw, bh, "#000"); drawLogo(hm.x, "#000");
-      if (keepText) drawLines(cm.x, S.lines, S.font, bx, by, bw, bh, paint || "rgba(40,22,12,.6)"); drawLogo(cm.x, paint || "rgba(40,22,12,.6)");
-    } else {
-      // raised: the field is lowered, letters and frame stay at the top
-      const field = canvasPath(outline(S.shape, W, H, S.border ? Math.min(W, H) * 0.07 + 0.15 : 0.0001));
-      hm.x.fillStyle = "#000"; hm.x.fill(field);
-      if (paint) { cm.x.fillStyle = paint; cm.x.globalAlpha = 0.92; cm.x.fill(field); cm.x.globalAlpha = 1; }
-      else { cm.x.fillStyle = "rgba(0,0,0,.18)"; cm.x.fill(field); }
-      if (keepText) hit.text = drawLines(hm.x, S.lines, S.font, bx, by, bw, bh, "#fff"); drawLogo(hm.x, "#fff");
-      // letters keep the bare wood colour on top
-      const wood = document.createElement("canvas"); wood.width = cm.cv.width; wood.height = cm.cv.height;
-      const wx = wood.getContext("2d"); grainRect(wx, 0, 0, wood.width, wood.height, WOODS[S.wood].color, 11, k / 40);
-      const mask = inchCanvas(W, H, k); if (keepText) drawLines(mask.x, S.lines, S.font, bx, by, bw, bh, "#000"); drawLogo(mask.x, "#000");
-      wx.globalCompositeOperation = "destination-in"; wx.drawImage(mask.cv, 0, 0);
-      cm.x.save(); cm.x.setTransform(1, 0, 0, 1, 0, 0); cm.x.drawImage(wood, 0, 0); cm.x.restore();
+    wood(cm.x); hm.x.fillStyle = "#fff"; hm.x.fillRect(0, 0, W, H);
+    const inset = Math.min(W, H) * 0.07 + 0.15, inner = canvasPath(outline(S.shape, W, H, 0.04)), engrave = S.style === "engrave", low = !engrave && !S.border;     // low: the background is lowered right out to the edge
+    pk.x.save(); pk.x.clip(inner);
+    if (engrave) {      // letters cut in; optional border groove
+      flat(pk.x, ink.cv); if (S.border) { pk.x.lineWidth = Math.max(0.12, Math.min(W, H) * 0.018); pk.x.strokeStyle = "#000"; pk.x.stroke(canvasPath(outline(S.shape, W, H, inset))); }
+      flat(cm.x, tinted(pk.cv, paint || "rgba(40,22,12,.6)")); flat(hm.x, pk.cv);
+    } else {            // the background is lowered; letters and frame stay at the top with bare wood on them
+      const field = canvasPath(outline(S.shape, W, H, S.border ? inset : 0.0001)), face = inchCanvas(W, H, k);
+      if (low) flat(pk.x, ink.cv); else { pk.x.fillStyle = "#000"; pk.x.fill(field); pk.x.globalCompositeOperation = "destination-out"; flat(pk.x, ink.cv); }
+      cm.x.fillStyle = paint || "rgba(0,0,0,.18)"; cm.x.globalAlpha = paint ? 0.92 : 1; cm.x.fill(field); cm.x.globalAlpha = 1; wood(face.x); const t = document.createElement("canvas"); t.width = cm.cv.width; t.height = cm.cv.height; const tx = t.getContext("2d"); tx.drawImage(ink.cv, 0, 0); tx.globalCompositeOperation = "source-in"; tx.drawImage(face.cv, 0, 0); flat(cm.x, t);
+      if (low) { hm.x.fillStyle = "#000"; hm.x.fill(shp); flat(hm.x, tinted(ink.cv, "#fff")); } else flat(hm.x, pk.cv);
     }
-    return { hm, cm, out, shp, maxD: S.depth, soften: S.style === "engrave" ? 2 : 1 };
+    pk.x.restore();
+    return { hm, cm, out, shp, base: low ? -S.depth : 0, levels: [{ mask: pk, z: low ? 0 : -S.depth }] };
   }
 
   /* ---------- letters only: no board, everything that overlaps becomes one solid piece ---------- */
@@ -261,11 +216,11 @@
   function glyphGap(font, a, b) { const A = profile(font, a).R, B = profile(font, b).L; let g = Infinity; for (let j = 0; j < A.length; j++) g = Math.min(g, B[j] - A[j]); return g; }
   // Measures a line by its ink (what is really cut), at 100 px, letter by letter so the spacing can be tightened until letters join.
   function inkLine(x, text, font) {
-    const f = FONTS[font], chars = [...text], sp = S.spacing || 0;
+    const f = FONTS[font], chars = [...text], sp = S.cut ? S.spacing || 0 : 0, join = S.cut && S.join, thick = S.cut ? S.thick || 0 : 0;
     x.font = `${f.w} 100px ${f.css}`; x.textAlign = "left"; x.textBaseline = "alphabetic";
-    const runs = !sp && !S.join ? [[text, 0]] : chars.map((c, i) => [c, x.measureText(chars.slice(0, i + 1).join("")).width - x.measureText(c).width + i * sp * 100]);
-    if (S.join) {   // slide each letter left until it just touches the one before it (never further apart, so script stays as drawn)
-      const need = 3 - (S.thick || 0) * 12; let shift = 0;
+    const runs = !sp && !join ? [[text, 0]] : chars.map((c, i) => [c, x.measureText(chars.slice(0, i + 1).join("")).width - x.measureText(c).width + i * sp * 100]);
+    if (join) {   // slide each letter left until it just touches the one before it (never further apart, so script stays as drawn)
+      const need = 3 - thick * 12; let shift = 0;
       for (let i = 1; i < runs.length; i++) {
         runs[i][1] -= shift;
         if (!runs[i][0].trim() || !runs[i - 1][0].trim()) continue;
@@ -275,52 +230,41 @@
     }
     let l = 1e9, r = -1e9, t = -1e9, b = 1e9;
     for (const [s, dx] of runs) { if (!s.trim()) continue; const m = x.measureText(s); l = Math.min(l, dx - m.actualBoundingBoxLeft); r = Math.max(r, dx + m.actualBoundingBoxRight); t = Math.max(t, m.actualBoundingBoxAscent); b = Math.min(b, -m.actualBoundingBoxDescent); }
-    const g = (S.thick || 0) * 6;                             // "thicken" grows every stroke outward
+    const g = thick * 6;                             // "thicken" grows every stroke outward
     return { runs, l: l - g, r: r + g, t: t + g, b: b - g, g, w: r - l + 2 * g, h: t - b + 2 * g };
   }
-  // where each line and the logo sit: { line0: { ink, size, rect }, logo: { rect } }
+  // where every item sits: { item0: { ink, u, rect } }, in inches
   function cutLayout(x) {
-    const { W, H } = S, pad = Math.min(W, H) * 0.08, out = {};
-    const bar = S.stand !== "none" ? Math.min(S.barH, H * 0.4) : 0;
-    let bx = pad, by = pad + bar, bw = W - 2 * pad, bh = H - 2 * pad - bar;
-    const live = S.lines.map((l, n) => ({ l, n })).filter((o) => o.l.text.trim());
-    const inside = (cx, cy, w, h) => { cx = Math.min(W - w / 2, Math.max(w / 2, cx)); cy = Math.min(H - h / 2, Math.max(h / 2, cy)); return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]; };
-    if (S.logo) {
-      let box;
-      if (!live.length) box = [bx, by, bw, bh];
-      else if (S.logoPos === "left" && bw > bh * 1.6) { box = [bx, by, bh, bh]; bx += bh * 1.05; bw -= bh * 1.05; }
-      else { const lh = bh * 0.45; box = [bx + bw / 2 - lh / 2, by + bh - lh, lh, lh]; bh -= lh * 1.05; }
-      const a = S.logo, o = S.logoOff || [0, 0], fit = Math.min(box[2] / a.width, box[3] / a.height) * (S.logoScale || 1);
-      out.logo = { rect: inside(box[0] + box[2] / 2 + o[0], box[1] + box[3] / 2 + o[1], Math.min(W, a.width * fit * (S.logoSX || 1)), Math.min(H, a.height * fit * (S.logoSY || 1))) };
-    }
-    if (!live.length) return out;
+    const { W, H } = S, out = {}, bar = S.cut && S.stand !== "none" ? Math.min(S.barH, H * 0.4) : 0;
+    const inside = (cx, cy, w, h) => { cx = Math.min(W, Math.max(0, cx)); cy = Math.min(H, Math.max(0, cy)); if (S.cut) { if (w <= W) cx = Math.min(W - w / 2, Math.max(w / 2, cx)); if (h <= H) cy = Math.min(H - h / 2, Math.max(h / 2, cy)); } return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]; };
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0);
-    for (const o of live) { o.ink = inkLine(x, o.l.text, S.font); o.k = LINE_SIZES[o.l.size].k; }
-    x.restore();
-    const gap = S.join ? -7 : 9, wMax = Math.max(...live.map((o) => o.ink.w * o.k)), hSum = live.reduce((a, o) => a + o.ink.h * o.k, 0) + gap * (live.length - 1);
-    const u = Math.min(bw / wMax, bh / hSum);                 // inches per measured pixel
-    let y = by + bh / 2 + hSum * u / 2;
-    for (const o of live) {
-      const w0 = o.ink.w * o.k * u, h0 = o.ink.h * o.k * u, sc = Math.min(o.l.sc || 1, W / w0, (H - bar) / h0), off = o.l.off || [0, 0];
-      out["line" + o.n] = { ink: o.ink, u: o.k * u * sc, rect: inside(bx + bw / 2 + off[0], y - h0 / 2 + off[1], w0 * sc, h0 * sc) };
-      y -= h0 + gap * u;
-    }
+    S.items.forEach((it, n) => {
+      if (it.type === "text") {
+        if (!it.text.trim()) return; const ink = inkLine(x, it.text, it.font);
+        if (it.auto) {      // fill the space there is
+          let m = S.cut ? Math.min(W, H) * 0.08 : S.border ? Math.min(W, H) * 0.12 + 0.35 : Math.min(W, H) * 0.08 + 0.2, bx = m, by = m + bar, bw = W - 2 * m, bh = (S.shape === "arch" && !S.cut ? H * 0.78 : H) - 2 * m - bar; if (S.shape === "oval" && !S.cut) { bx = W * 0.17; bw = W * 0.66; by = H * 0.22; bh = H * 0.56; }
+          it.size = Math.min(bw / ink.w, bh / ink.h) * 100; it.x = bx + bw / 2; it.y = by + bh / 2;
+        }
+        const u = it.size / 100; out["item" + n] = { ink, u, rect: inside(it.x, it.y, ink.w * u, ink.h * u) };
+      } else if (it.art) out["item" + n] = { rect: inside(it.x, it.y, it.size * (it.sx || 1), it.size * it.art.height / it.art.width * (it.sy || 1)) };
+    });
+    x.restore(); if (!Object.keys(out).length) return out;
     if (bar) {   // a straight line under the lowest row of letters: flat on the bottom, so the sign stands on a table
-      const ls = Object.keys(out).filter(isLine).map((q) => out[q]), base = (e) => e.rect[1] - e.ink.b * e.u, low = ls.reduce((a, e) => base(e) < base(a) ? e : a);
+      const words = Object.keys(out).filter(isLine), ls = (words.length ? words : Object.keys(out)).map((q) => out[q]), base = (e) => e.ink ? e.rect[1] - e.ink.b * e.u : e.rect[1], low = ls.reduce((a, e) => base(e) < base(a) ? e : a);
       const up = Math.max(0, bar - base(low)); if (up) for (const q of Object.keys(out)) { out[q].rect[1] += up; out[q].rect[3] += up; }
-      const top = base(low) + 4 * low.u;
-      if (out.logo && out.logo.rect[1] < top - 0.05) { const v = top - 0.05 - out.logo.rect[1]; out.logo.rect[1] += v; out.logo.rect[3] += v; }
+      const top = base(low) + (low.u ? 4 * low.u : 0.08);
+      for (const q of Object.keys(out)) if (!out[q].ink && out[q].rect[1] < top - 0.05) { const v = top - 0.05 - out[q].rect[1]; out[q].rect[1] += v; out[q].rect[3] += v; }
       const all = Object.keys(out).map((q) => out[q].rect);
       Object.defineProperty(out, "bar", { value: [Math.min(...all.map((r) => r[0])), base(low) - bar, Math.max(...all.map((r) => r[2])), top], enumerable: false });
     }
     return out;
   }
   function drawCut(x, lay, key) {   // solid black shape of one element
-    const e = lay[key], [x0, y0, x1, y1] = e.rect;
+    const e = lay[key], [x0, y0, x1, y1] = e.rect, it = S.items[+key.slice(4)];
     x.save(); x.fillStyle = x.strokeStyle = "#000";
-    if (key === "logo") { x.translate(x0, y1); x.scale(1, -1); x.drawImage(S.logo, 0, 0, x1 - x0, y1 - y0); }
+    if (!e.ink) { x.translate(x0, y1); x.scale(1, -1); x.imageSmoothingQuality = "high"; x.drawImage(it.art, 0, 0, x1 - x0, y1 - y0); }
     else {
-      const f = FONTS[S.font], i = e.ink;
+      const f = FONTS[it.font], i = e.ink;
       x.translate(x0 - i.l * e.u, y0 - i.b * e.u); x.scale(e.u, -e.u);
       x.font = `${f.w} 100px ${f.css}`; x.textAlign = "left"; x.textBaseline = "alphabetic"; x.lineJoin = "round"; x.lineWidth = i.g * 2;
       for (const [s, dx] of i.runs) { x.fillText(s, dx, 0); if (i.g > 0) x.strokeText(s, dx, 0); }
@@ -430,10 +374,11 @@
     }
     cx.restore();
     hm.x.fillStyle = "#fff"; hm.x.fillRect(0, 0, W, H);
-    const maxD = S.groove ? 0.18 : 0.1;
+    const maxD = S.groove ? 0.18 : 0.1, gm = inchCanvas(W, H, k), tm = inchCanvas(W, H, k); tm.x.save(); tm.x.clip(canvasPath(outline(S.shape, W, H, 0.04)));
     if (S.groove) {
       const g = canvasPath(outline(S.shape, W, H, Math.min(0.85, Math.min(W, H) * 0.08)));
       hm.x.lineWidth = 0.42; hm.x.lineCap = "round"; hm.x.strokeStyle = "#000"; hm.x.stroke(g);
+      gm.x.lineWidth = 0.42; gm.x.stroke(g);
       cm.x.lineWidth = 0.42; cm.x.strokeStyle = "rgba(0,0,0,.12)"; cm.x.stroke(g);
     }
     const hit = {};
@@ -445,10 +390,10 @@
         if (!it.text.trim()) return;
         const line = [{ text: it.text, size: "L" }], box = [it.x - 500, it.y - it.size * 1.18 / 2, 1000, it.size * 1.18];
         hit[key] = drawLines(hm.x, line, it.font, ...box, gray);
-        drawLines(cm.x, line, it.font, ...box, burn);
+        drawLines(cm.x, line, it.font, ...box, burn); drawLines(tm.x, line, it.font, ...box, "#000");
       } else if (it.art) {
         const w = it.size * (it.sx || 1), h = it.size * it.art.height / it.art.width * (it.sy || 1), r = [it.x - w / 2, it.y - h / 2, it.x + w / 2, it.y + h / 2];
-        for (const [x, col] of [[hm.x, gray], [cm.x, burn]]) {
+        for (const [x, col] of [[hm.x, gray], [cm.x, burn], [tm.x, "#000"]]) {
           const t = document.createElement("canvas"); t.width = it.art.width; t.height = it.art.height;
           const tx = t.getContext("2d"); tx.drawImage(it.art, 0, 0); tx.globalCompositeOperation = "source-in"; tx.fillStyle = col; tx.fillRect(0, 0, t.width, t.height);
           x.save(); x.translate(r[0], r[3]); x.scale(1, -1); x.drawImage(t, 0, 0, w, h); x.restore();
@@ -457,37 +402,39 @@
       }
     });
     if (!omit) S._hit = hit;
-    return { hm, cm, out, shp, maxD, soften: 2 };
+    if (S.groove) { tm.x.globalCompositeOperation = "destination-out"; tm.x.lineWidth = 0.5; tm.x.stroke(canvasPath(outline(S.shape, W, H, Math.min(0.85, Math.min(W, H) * 0.08)))); } tm.x.restore();     // the groove wins where they meet
+    return { hm, cm, out, shp, base: 0, levels: [{ mask: gm, z: -0.18 }, { mask: tm, z: -0.07 }] };
   }
 
-  /* ---------- grid + mesh ---------- */
-  function boxBlur(a, nx, ny, r) {
-    if (r < 1) return a;
-    const t = new Float32Array(a.length), o = new Float32Array(a.length), w = 2 * r + 1;
-    for (let j = 0; j < ny; j++) { const row = j * nx; let s = 0; for (let k = -r; k <= r; k++) s += a[row + Math.min(nx - 1, Math.max(0, k))]; for (let i = 0; i < nx; i++) { t[row + i] = s / w; s += a[row + Math.min(nx - 1, i + r + 1)] - a[row + Math.max(0, i - r)]; } }
-    for (let i = 0; i < nx; i++) { let s = 0; for (let k = -r; k <= r; k++) s += t[Math.min(ny - 1, Math.max(0, k)) * nx + i]; for (let j = 0; j < ny; j++) { o[j * nx + i] = s / w; s += t[Math.min(ny - 1, j + r + 1) * nx + i] - t[Math.max(0, j - r) * nx + i]; } }
-    return o;
+  /* ---------- the real solid: flat faces, straight walls, closed all round. The preview and the 3D file are the same shape ---------- */
+  const signed = (p) => { let s = 0; for (let i = 0, n = p.length; i < n; i++) { const a = p[i], b = p[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+  const holds = (p, [px, py]) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const a = p[i], b = p[j]; if ((a[1] > py) !== (b[1] > py) && px < (b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  function polygon(o) {      // an outline as plain points
+    const P = []; if (o.ellipse) { const [cx, cy, rx, ry] = o.ellipse, n = 240; for (let i = 0; i < n; i++) P.push([cx + rx * Math.cos(i / n * 2 * Math.PI), cy + ry * Math.sin(i / n * 2 * Math.PI)]); return P; }
+    let c = [0, 0]; for (const op of o.ops) { if (op[0] === "M" || op[0] === "L") P.push((c = [op[1], op[2]])); else if (op[0] === "Q") { const n = Math.hypot(op[3] - c[0], op[4] - c[1]) > 3 ? 48 : 14; for (let i = 1; i <= n; i++) { const t = i / n, q = 1 - t; P.push([q * q * c[0] + 2 * q * t * op[1] + t * t * op[3], q * q * c[1] + 2 * q * t * op[2] + t * t * op[4]]); } c = [op[3], op[4]]; } }
+    return P.filter((p, i) => { const q = P[(i + 1) % P.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
   }
-  function sampleGrid(maps) {
-    const { W, H } = S, N = 420, dx = Math.max(W, H) / (N - 1);
-    const nx = Math.round(W / dx) + 1, ny = Math.round(H / dx) + 1, n = nx * ny;
-    const cv = document.createElement("canvas"); cv.width = nx; cv.height = ny;
-    const x = cv.getContext("2d", { willReadFrequently: true });
-    x.imageSmoothingQuality = "high"; x.drawImage(maps.hm.cv, 0, 0, nx, ny);
-    const d = x.getImageData(0, 0, nx, ny).data;
-    let h = new Float32Array(n);
-    for (let j = 0; j < ny; j++) { const src = (ny - 1 - j) * nx; for (let i = 0; i < nx; i++) h[j * nx + i] = d[(src + i) * 4] / 255; }
-    for (let p = 0; p < maps.soften; p++) h = boxBlur(h, nx, ny, 1);
-    // inside the outline?
-    const m = document.createElement("canvas"); m.width = nx; m.height = ny;
-    const mx = m.getContext("2d", { willReadFrequently: true }); mx.setTransform((nx - 1) / W, 0, 0, -(ny - 1) / H, 0.5, ny - 0.5);
-    mx.fillStyle = "#fff"; mx.fill(maps.shp);
-    const md = mx.getImageData(0, 0, nx, ny).data, inside = new Uint8Array(n);
-    for (let j = 0; j < ny; j++) { const src = (ny - 1 - j) * nx; for (let i = 0; i < nx; i++) inside[j * nx + i] = md[(src + i) * 4] > 127 ? 1 : 0; }
-    const Z = new Float32Array(n);
-    for (let k = 0; k < n; k++) Z[k] = (Math.min(1, h[k]) - 1) * maps.maxD;
-    return { Z, inside, nx, ny, dx: W / (nx - 1) };
+  function face(to, outer, holes, z, down) {
+    const v = (l) => l.map(([a, b]) => new THREE.Vector2(a, b)), all = [outer, ...holes].flat();
+    for (const t of THREE.ShapeUtils.triangulateShape(v(outer), holes.map(v))) { let [a, b, c] = t.map((i) => all[i]); if (!a || !b || !c) continue; if (((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]) < 0) !== !!down) [b, c] = [c, b]; to.push(a[0], a[1], z, b[0], b[1], z, c[0], c[1], z); }
   }
+  function wall(to, loop, zin, zout) {      // zin: height inside the loop, zout: outside it
+    if (zin === zout) return; const lo = Math.min(zin, zout), hi = Math.max(zin, zout), flip = (signed(loop) < 0) !== (zin < zout);
+    for (let i = 0; i < loop.length; i++) { let a = loop[i], b = loop[(i + 1) % loop.length]; if (flip) [a, b] = [b, a]; to.push(a[0], a[1], lo, b[0], b[1], lo, b[0], b[1], hi, a[0], a[1], lo, b[0], b[1], hi, a[0], a[1], hi); }
+  }
+  function solidOf(maps) {
+    const top = [], side = [], edge = polygon(maps.out), zb = maps.base, T = S.T, parts = maps.levels.flatMap((l) => traceParts(l.mask).map((p) => ({ ...p, z: l.z })));
+    const rims = parts.flatMap((p) => p.holes.map((h) => ({ h, a: Math.abs(signed(h)), kids: [] }))).sort((a, b) => a.a - b.a), root = [];
+    for (const p of parts) { const r = rims.find((q) => q.a > p.a && holds(q.h, p.outer[0])); (r ? r.kids : root).push(p.outer); }
+    face(top, edge, root, zb); for (const p of parts) { face(top, p.outer, p.holes, p.z); wall(top, p.outer, p.z, zb); for (const h of p.holes) wall(top, h, zb, p.z); } for (const r of rims) face(top, r.h, r.kids, zb);
+    wall(side, edge, zb, -T); face(side, edge, [], -T, true); return { top, side };
+  }
+  function lettersSolid() {      // letters only: every piece is a closed block, plus the foot
+    const t = []; for (const p of S._maps.parts) { face(t, p.outer, p.holes, 0); face(t, p.outer, p.holes, -S.T, true); wall(t, p.outer, 0, -S.T); for (const h of p.holes) wall(t, h, -S.T, 0); }
+    if (S._bar && S.stand === "foot") { const [a, b, c, e] = S._bar, D = Math.max(S.footD, S.T), z1 = -S.T / 2 + D / 2, z0 = -S.T / 2 - D / 2, q = [[a - 0.01, b - 0.005], [c + 0.01, b - 0.005], [c + 0.01, e], [a - 0.01, e]]; face(t, q, [], z1); face(t, q, [], z0, true); wall(t, q, z1, z0); }
+    return t;
+  }
+  const stlFile = () => { if (S.cut) return Site.stl([lettersSolid()]); const g = S._solid; return Site.stl([g.top, g.side]); };
 
   function initGL() {
     if (R3.r) return;
@@ -564,25 +511,11 @@
   function build(maps, keepView) {
     if (maps.cut) { buildCut(maps); frameView(keepView); S._maps = maps; drawArrange(); return; }
     clearExtras();
-    const g = sampleGrid(maps), { Z, inside, nx, ny, dx } = g, { W, H, T } = S;
-    // top surface: only cells fully inside the outline
-    const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2);
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; pos[k * 3] = i * dx; pos[k * 3 + 1] = j * dx; pos[k * 3 + 2] = Z[k]; uv[k * 2] = i / (nx - 1); uv[k * 2 + 1] = j / (ny - 1); }
-    const idx = []; for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, d = a + nx + 1, e = a + nx; if (inside[a] && inside[b] && inside[d] && inside[e]) idx.push(a, b, d, a, d, e); }
-    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(idx); geo.computeVertexNormals();
+    const g = (S._solid = solidOf(maps)), { W, H } = S, geo = (a, map) => { const q = new THREE.BufferGeometry(), P = new Float32Array(a), N = new Float32Array(P.length); q.setAttribute("position", new THREE.BufferAttribute(P, 3)); for (let t = 0; t < P.length; t += 9) { const ux = P[t + 3] - P[t], uy = P[t + 4] - P[t + 1], uz = P[t + 5] - P[t + 2], vx = P[t + 6] - P[t], vy = P[t + 7] - P[t + 1], vz = P[t + 8] - P[t + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z) || 1; for (let i = 0; i < 9; i += 3) { N[t + i] = x / l; N[t + i + 1] = y / l; N[t + i + 2] = z / l; } } q.setAttribute("normal", new THREE.BufferAttribute(N, 3)); if (map) { const uv = new Float32Array(P.length / 3 * 2); for (let i = 0; i < P.length / 3; i++) { uv[i * 2] = P[i * 3] / W; uv[i * 2 + 1] = P[i * 3 + 1] / H; } q.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); } return q; };
     if (R3.top.map) R3.top.map.dispose();
-    const tex = new THREE.CanvasTexture(maps.cm.cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
-    R3.top.map = tex; R3.top.needsUpdate = true;
-    clearObj("topMesh"); R3.topMesh = new THREE.Mesh(geo, R3.top); R3.sc.add(R3.topMesh);
-    // body: the outline extruded, with an open middle so cuts in the top stay visible
-    const shape = tracePath(new THREE.Shape(), maps.out, true);
-    shape.holes.push(tracePath(new THREE.Path(), outline(S.shape, W, H, Math.min(0.3, Math.min(W, H) * 0.04)), true));
-    const edgeLow = S.kind === "sign" && S.style === "raised" && !S.border;   // field runs out to the edge
-    const body = new THREE.ExtrudeGeometry(shape, { depth: T - 0.012 - (edgeLow ? maps.maxD : 0), bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: 2, curveSegments: 64 });
-    body.translate(0, 0, -T);
-    R3.side.color.set(WOODS[S.kind === "board" && S.pattern !== "solid" ? S.wood : S.wood].color).convertSRGBToLinear();
-    clearObj("body"); R3.body = new THREE.Mesh(body, R3.side); R3.sc.add(R3.body);
+    const tex = new THREE.CanvasTexture(maps.cm.cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4; R3.top.map = tex; R3.top.needsUpdate = true;
+    clearObj("topMesh"); R3.topMesh = new THREE.Mesh(geo(g.top, true), R3.top); R3.sc.add(R3.topMesh);
+    R3.side.color.set(WOODS[S.wood].color).convertSRGBToLinear(); clearObj("body"); R3.body = new THREE.Mesh(geo(g.side), R3.side); R3.sc.add(R3.body);
     frameView(keepView);
     S._maps = maps;
     drawArrange();
@@ -675,23 +608,14 @@
   /* ---------- arrange view: drag and resize text, logo and pictures ---------- */
   let view = "3d", drag = null, arrScale = 1;
   const keys = () => Object.keys(S._hit || {}).filter((k) => S._hit[k]);
-  const isLine = (k) => k.startsWith("line");
-  const labelFor = (k) => isLine(k) ? "line " + (+k.slice(4) + 1) : k === "text" ? "text" : k === "logo" ? "logo" : (S.items[+k.slice(4)] || {}).type === "img" ? "picture" : "text";
-  const isPic = (k) => k === "logo" || (k.startsWith("item") && (S.items[+k.slice(4)] || {}).type === "img");
+  const isLine = (k) => (S.items[+k.slice(4)] || {}).type === "text";
+  const labelFor = (k) => { const it = S.items[+k.slice(4)] || {}; return it.type === "text" ? "text" : it.g ? it.name.toLowerCase() : "picture"; };
+  const isPic = (k) => (S.items[+k.slice(4)] || {}).type === "img";
   const clampS = (v) => Math.min(5, Math.max(0.2, v));
-  function removeEl(k) {
-    if (isLine(k)) { const l = S.lines[+k.slice(4)]; l.text = ""; l.off = [0, 0]; l.sc = 1; }
-    else if (k === "text") S.lines.forEach((l) => (l.text = ""));
-    else if (k === "logo") { S.logo = null; S.logoBlob = null; S.logoName = ""; S.logoOff = [0, 0]; S.logoScale = 1; S.logoSX = S.logoSY = 1; }
-    else S.items.splice(+k.slice(4), 1);
-  }
+  function removeEl(k) { S.items.splice(+k.slice(4), 1); if (S.sel >= S.items.length) S.sel = 0; }
   function applyMove(k, dx, dy, f, fx = 1, fy = 1) {
-    if (isLine(k)) { const l = S.lines[+k.slice(4)], o = l.off || [0, 0]; l.off = [o[0] + dx, o[1] + dy]; l.sc = Math.min(6, Math.max(0.15, (l.sc || 1) * f)); return; }
-    if (k === "logo") { S.logoSX = clampS((S.logoSX || 1) * fx); S.logoSY = clampS((S.logoSY || 1) * fy); }
-    else if (k !== "text") { const it = S.items[+k.slice(4)]; if (it && it.type === "img") { it.sx = clampS((it.sx || 1) * fx); it.sy = clampS((it.sy || 1) * fy); } }
-    if (k === "text") { const o = S.textOff || [0, 0]; S.textOff = [o[0] + dx, o[1] + dy]; S.textScale = Math.min(3, Math.max(0.2, (S.textScale || 1) * f)); }
-    else if (k === "logo") { const o = S.logoOff || [0, 0]; S.logoOff = [o[0] + dx, o[1] + dy]; S.logoScale = Math.min(4, Math.max(0.2, (S.logoScale || 1) * f)); }
-    else { const it = S.items[+k.slice(4)]; if (!it) return; it.x = Math.min(S.W, Math.max(0, it.x + dx)); it.y = Math.min(S.H, Math.max(0, it.y + dy)); it.size = Math.min(it.type === "img" ? S.W : Math.min(S.W, S.H) * 0.7, Math.max(0.25, it.size * f)); }
+    const it = S.items[+k.slice(4)]; if (!it) return; it.auto = false; if (it.type === "img") { it.sx = clampS((it.sx || 1) * fx); it.sy = clampS((it.sy || 1) * fy); }
+    it.x = Math.min(S.W, Math.max(0, it.x + dx)); it.y = Math.min(S.H, Math.max(0, it.y + dy)); it.size = Math.min(S.kind === "sign" ? Math.max(S.W, S.H) * 1.5 : it.type === "img" ? S.W : Math.min(S.W, S.H) * 0.7, Math.max(0.25, it.size * f));
   }
   function drawArrange() {
     const cv = $("dz-arrange"), box = $("dz-view"); if (!cv || !box || !S._maps) return;
@@ -706,7 +630,7 @@
     view = v;
     el.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
     if (R3.r) R3.r.domElement.style.visibility = v === "3d" ? "" : "hidden";
-    $("dz-hint").textContent = v === "3d" ? "Drag to rotate · scroll or pinch to zoom" : S.cut ? "Drag words over each other to join them · corner resizes · × deletes" : "Drag to move · corner resizes · side bars stretch a picture · × deletes";
+    $("dz-hint").textContent = v === "3d" ? "Drag to rotate · scroll or pinch to zoom" : S.cut ? "Drag to move · corner resizes · overlap pieces to join them · × deletes" : "Drag to move · corner resizes · side bars stretch a picture · × deletes";
     drawArrange();
   }
   function arrangeEvents() {
@@ -728,6 +652,7 @@
     cv.addEventListener("pointerdown", (e) => {
       const [x, y] = toIn(e), f = find(x, y); if (!f) return;
       e.preventDefault(); e.stopPropagation();
+      if (S.items[+f.k.slice(4)].type === "text") S.sel = +f.k.slice(4);
       if (f.mode === "del") { removeEl(f.k); rerenderControls(); rebuild(true); return; }
       cv.setPointerCapture(e.pointerId);
       // one quick redraw without this element, then the drag just slides a picture of it around
@@ -756,7 +681,7 @@
     const end = () => {
       if (!drag) return;
       const d = drag; drag = null;
-      applyMove(d.k, d.dx, d.dy, d.fac, d.fx, d.fy);
+      if (d.dx || d.dy || d.fac !== 1 || d.fx !== 1 || d.fy !== 1) applyMove(d.k, d.dx, d.dy, d.fac, d.fx, d.fy);
       rerenderControls(); rebuild(true);
     };
     cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
@@ -782,7 +707,7 @@
     const say = (m, err) => { note.textContent = m; note.classList.toggle("err", !!err); };
     if (!f.name.trim()) { $("dz-name").focus(); say("Please add your name.", true); return; }
     if (!/^\S+@\S+\.\S+$/.test(f.email)) { $("dz-email").focus(); say("Please check your email address.", true); return; }
-    if (S.kind === "sign" && !S.lines.some((l) => l.text.trim()) && !S.logo) { say("Add some text or a logo first.", true); return; }
+    if (S.kind === "sign" && !S.items.some((i) => i.type === "img" || i.text.trim())) { say("Add some text or a shape first.", true); return; }
     const btn = $("dz-send"); btn.disabled = true; btn.textContent = "Preparing files…";
     busy("Preparing your design to send…", 40); await frame();
     try {
@@ -790,23 +715,23 @@
       const tag = S.kind === "sign" ? "sign" : "cutting-board";
       const files = [{ blob: preview, name: `${tag}-3d-preview.jpg` }, { blob: mock, name: `${tag}-layout.png` }, { blob: art, name: `${tag}-cut-artwork.png` }];
       if (S.kind === "sign" && S.cut) files.push({ blob: cutSvg(), name: "sign-cut-outline.svg" });
-      if (S.kind === "sign" && S.logoBlob) files.push({ blob: S.logoBlob, name: "customer-logo.jpg" });
-      if (S.kind === "board") S.items.filter((i) => i.type === "img").slice(0, 4).forEach((i, n) => files.push({ blob: i.blob, name: `customer-picture-${n + 1}.jpg` }));
-      const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "Files attached": files.map((x) => x.name).join(", ") };
+      files.push({ blob: stlFile(), name: `${tag}-3d.stl` });
+      S.items.filter((i) => i.type === "img" && i.blob).slice(0, 4).forEach((i, n) => files.push({ blob: i.blob, name: `customer-picture-${n + 1}.jpg` }));
+      const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "3D file": `${tag}-3d.stl, true size in inches`, "Files attached": files.map((x) => x.name).join(", ") };
+      const list = S.items.map((it, n) => ({ it, r: (S._hit || {})["item" + n] })).filter((o) => o.r).map(({ it, r }, n) => `${n + 1}. ${it.type === "text" ? `Text "${it.text}" (${FONTS[it.font].label})` : `${it.g ? "Shape" : "Picture"}: ${it.name}`}, ${inch(r[2] - r[0])} × ${inch(r[3] - r[1])}, centre ${inch((r[0] + r[2]) / 2)} from left and ${inch((r[1] + r[3]) / 2)} from bottom`).join(" | ") || "None";
       let fields, subject;
       if (S.kind === "sign") {
         fields = {
           "Project type": "Sign / engraving (designed online)", ...common,
-          Text: S.lines.filter((l) => l.text.trim()).map((l) => `${l.text} (${LINE_SIZES[l.size].label.toLowerCase()})`).join(" / "),
-          Font: FONTS[S.font].label, "Text placement": S._hit && S._hit.text ? `centre at ${inch((S._hit.text[0] + S._hit.text[2]) / 2)} from left, ${inch((S._hit.text[1] + S._hit.text[3]) / 2)} from bottom (see layout)` : "—", Size: `${inch(S.W)} × ${inch(S.H)}`, Shape: SHAPE_NAMES.sign[S.shape],
+          "Text & elements": list, Size: `${inch(S.W)} × ${inch(S.H)} × ${inch(S.T)} thick`, Shape: SHAPE_NAMES.sign[S.shape],
           Style: S.style === "engrave" ? "Engraved (letters cut in)" : "Raised letters", Paint: PAINTS[S.paint].label,
-          Border: S.border ? "Yes" : "No", Depth: inch(S.depth), Wood: WOODS[S.wood].label, "Hangs": S.mount, Logo: S.logo ? `Yes (${S.logoPos})` : "No",
+          Border: S.border ? "Yes" : "No", Depth: inch(S.depth), Wood: WOODS[S.wood].label, "Hangs": S.mount,
         };
         if (S.cut) {
-          const [cw, ch] = cutSize(), hit = S._hit || {};
-          for (const f of ["Text placement", "Shape", "Style", "Border", "Depth", "Paint"]) delete fields[f];
+          const [cw, ch] = cutSize();
+          for (const f of ["Shape", "Style", "Border", "Depth", "Paint"]) delete fields[f];
           Object.assign(fields, { "Project type": "Letters only, no board (designed online)", Size: `${inch(cw)} × ${inch(ch)} overall`, Thickness: inch(S.T), Pieces: piecesText() + (S.stand === "foot" ? " plus the foot" : ""), "Letters joined": S.join ? "Yes, into one piece" : "No, as arranged", "Stands on a table": S.stand === "none" ? "No base" : S.stand === "bar" ? `Yes, line along the bottom ${inch(S._bar[2] - S._bar[0])} long × ${inch(S.barH)} high, same piece as the letters` : `Yes, separate foot ${inch(S._bar[2] - S._bar[0])} long × ${inch(S.footD)} deep × ${inch(S.barH)} high (the cut outline includes the line that fits into it)`, Finish: PAINTS[S.paint].color ? PAINTS[S.paint].label + " paint" : "Bare wood",
-            "Letter spacing": `${Math.round((S.spacing || 0) * 100)}%`, "Text placement": Object.keys(hit).map((q) => `${labelFor(q)}: centre ${inch((hit[q][0] + hit[q][2]) / 2)} from left, ${inch((hit[q][1] + hit[q][3]) / 2)} from bottom, ${inch(hit[q][3] - hit[q][1])} tall`).join(" | ") });
+            "Letter spacing": `${Math.round((S.spacing || 0) * 100)}%` });
         }
         subject = S.cut ? `New sign request: ${WOODS[S.wood].label} letters only from ${f.name.trim()}` : `New sign request: ${inch(S.W)} × ${inch(S.H)} ${WOODS[S.wood].label} sign from ${f.name.trim()}`;
       } else {
@@ -815,7 +740,7 @@
           Size: `${inch(S.W)} × ${inch(S.H)} × ${inch(S.T)} thick`, Shape: SHAPE_NAMES.board[S.shape], Pattern: PATTERNS[S.pattern],
           Woods: S.pattern === "solid" ? WOODS[S.wood].label : [S.wood, S.wood2, S.pattern === "stripes" ? S.wood3 : null].filter(Boolean).map((w) => WOODS[w].label).join(", "),
           "Juice groove": S.groove ? "Yes" : "No",
-          Engraving: S.items.length ? S.items.map((it) => it.type === "text" ? `Text "${it.text}" (${FONTS[it.font].label}, ${inch(it.size)} tall)` : `Picture ${it.name} (${inch(it.size)} wide)`).map((t, n) => `${n + 1}. ${t} at ${inch(S.items[n].x)} from left, ${inch(S.items[n].y)} from bottom`).join(" | ") : "None",
+          Engraving: list,
         };
         subject = `New cutting board request: ${inch(S.W)} × ${inch(S.H)} ${PATTERNS[S.pattern].toLowerCase()} from ${f.name.trim()}`;
       }
@@ -842,18 +767,21 @@
     s.innerHTML = rows.map(([a, b]) => `<div><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join("");
     const jn = $("dz-join"); if (jn) { jn.classList.toggle("ok", S._parts === 1); jn.textContent = S._parts === 1 ? "✓ Everything is joined into 1 solid piece." : `${piecesText()}. ${S._parts ? "Overlap them to join them. In Arrange, loose pieces are outlined in red." : ""}`; }
   }
-  const textRows = () => `<div style="display:grid;gap:10px">${S.lines.map((l, n) => `
-          <div class="line-row"><input class="dz-in" data-line="${n}" value="${esc(l.text)}" placeholder="Line ${n + 1}${n ? " (optional)" : ""}" maxlength="40">
-          <select class="dz-in" data-lsize="${n}">${Object.entries(LINE_SIZES).map(([k, v]) => `<option value="${k}"${k === l.size ? " selected" : ""}>${v.label}</option>`).join("")}</select></div>`).join("")}</div>`;
+  const selText = () => { const t = S.items[S.sel]; return t && t.type === "text" ? t : S.items.find((i) => i.type === "text"); };
+  const addRow = () => `<div class="chips" style="margin-top:12px"><button type="button" class="btn ghost small" id="dz-add-text">+ Add text</button><button type="button" class="btn ghost small" id="dz-add-shape" aria-expanded="false">+ Add a shape</button><button type="button" class="btn ghost small" id="dz-add-pic">+ Add a picture</button></div><div id="dz-shapes" hidden></div>`;
+  const signItems = () => `<div id="dz-items" style="display:grid;gap:10px">${S.items.map((it, n) => it.type === "text"
+    ? `<div class="item-row item-text" data-i="${n}"><input class="dz-in" data-f="text" value="${esc(it.text)}" maxlength="60" placeholder="Type your text" aria-label="Text">${S.items.length > 1 ? `<button type="button" class="item-del" data-del="${n}" aria-label="Remove this text">×</button>` : ""}</div>` : itemCard(it, n)).join("")}</div>${addRow()}
+        <p class="adj-hint" style="margin:10px 0 0">Switch the preview to <b>Arrange</b> to drag anything into place. Pull its corner square to resize it.</p>`;
+  const lettering = () => { const t = selText(), many = S.items.filter((i) => i.type === "text").length > 1; return t ? `<p class="adj-hint" id="dz-font-for" style="margin:0 0 10px"${many ? "" : " hidden"}>For “<span>${esc(t.text || "your text")}</span>”. Tap another text box to change that one.</p>
+        <div class="chips">${Object.entries(FONTS).map(([k, v]) => chip("font", k, v.label, k === t.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" ? 20 : 15}px`)).join("")}</div>` : `<p class="adj-hint" style="margin:0">Add some text to pick its lettering.</p>`; };
   function panelCut(kindRow, swp) {
     return `
-      <div><h3><i>1</i>Your text</h3>${kindRow}
+      <div><h3><i>1</i>Text &amp; elements</h3>${kindRow}
         <p class="adj-hint" style="margin:0 0 12px">No board behind it: the letters themselves are the sign. Wherever words or letters overlap, they become one solid piece.</p>
-        ${textRows()}
-        ${S.lines.length < 6 ? `<div class="chips" style="margin-top:10px"><button type="button" class="btn ghost small" id="dz-add-line">+ Add a line</button></div>` : ""}
+        ${signItems()}
       </div>
       <div><h3><i>2</i>Lettering</h3>
-        <div class="chips">${Object.entries(FONTS).map(([k, v]) => chip("font", k, v.label, k === S.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" ? 20 : 15}px`)).join("")}</div>
+        ${lettering()}
       </div>
       <div><h3><i>3</i>Join the letters</h3>
         <div class="chips" style="margin-bottom:12px">${chip("join", "0", "Separate letters", !S.join)}${chip("join", "1", "Join into one piece", S.join)}</div>
@@ -879,10 +807,6 @@
         <div class="adj-label" style="margin:14px 0 8px">Paint</div>
         <div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, k === "none" ? "Bare wood" : v.label, k === S.paint, swp(v))).join("")}</div>
         <div class="chips" style="margin-top:10px">${chip("mount", "Indoors", "Indoors", S.mount === "Indoors")}${chip("mount", "Outdoors", "Outdoors (weatherproof finish)", S.mount === "Outdoors")}</div>
-      </div>
-      <div><h3><i>7</i>Logo or picture (optional)</h3>
-        <div class="drop" id="dz-logo" role="button" tabindex="0">${S.logo ? `<b>✓ ${esc(S.logoName)}</b> · tap to change` : `<b>Add a logo</b> or simple drawing<small>Black on white works best. The dark parts are cut out and can join the letters.</small>`}</div>
-        ${S.logo ? `<div class="chips" style="margin-top:10px">${chip("logoDel", "1", "Remove logo", false)}</div>` : ""}
       </div>`;
   }
   function panelSign() {
@@ -890,13 +814,11 @@
     const swp = (v) => v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "";
     if (S.cut) return panelCut(kindRow, swp);
     return `
-      <div><h3><i>1</i>Your text</h3>${kindRow}
-        <div style="display:grid;gap:10px">${S.lines.map((l, n) => `
-          <div class="line-row"><input class="dz-in" data-line="${n}" value="${esc(l.text)}" placeholder="Line ${n + 1}${n ? " (optional)" : ""}" maxlength="40">
-          <select class="dz-in" data-lsize="${n}">${Object.entries(LINE_SIZES).map(([k, v]) => `<option value="${k}"${k === l.size ? " selected" : ""}>${v.label}</option>`).join("")}</select></div>`).join("")}</div>
+      <div><h3><i>1</i>Text &amp; elements</h3>${kindRow}
+        ${signItems()}
       </div>
       <div><h3><i>2</i>Lettering</h3>
-        <div class="chips">${Object.entries(FONTS).map(([k, v]) => chip("font", k, v.label, k === S.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" ? 20 : 15}px`)).join("")}</div>
+        ${lettering()}
       </div>
       <div><h3><i>3</i>Size &amp; shape</h3>
         <div class="row2"><label class="fld">Width (inches)<input id="dz-w" type="number" min="4" max="96" step="0.5" value="${S.W}"></label><label class="fld">Height (inches)<input id="dz-h" type="number" min="3" max="48" step="0.5" value="${S.H}"></label></div>
@@ -907,17 +829,11 @@
         <div class="chips" style="margin-top:10px">${chip("border", "1", "With border", S.border)}${chip("border", "0", "No border", !S.border)}</div>
         <div class="adj-label" style="margin:14px 0 8px">Paint ${S.style === "engrave" ? "inside the letters" : "on the background"}</div>
         <div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, v.label, k === S.paint, v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "")).join("")}</div>
-        <label class="range" style="margin-top:14px"><span>Text size</span><output id="dz-ts-o">${Math.round((S.textScale || 1) * 100)}%</output><input type="range" id="dz-ts" min="0.4" max="1.6" step="0.05" value="${S.textScale || 1}"></label>
-        <p class="adj-hint" style="margin:6px 0 0">Tip: switch the preview to <b>Arrange</b> and drag your text${S.kind === "sign" ? " or logo" : ""} anywhere on the ${S.kind === "sign" ? "sign" : "board"}.</p>
         <label class="range" style="margin-top:14px"><span>Carving depth</span><output id="dz-depth-o">${inch(S.depth)}</output><input type="range" id="dz-depth" min="0.05" max="0.5" step="0.01" value="${S.depth}"></label>
       </div>
       <div><h3><i>5</i>Wood &amp; finish</h3>
         <div class="chips">${SIGN_WOODS.map((w) => chip("wood", w, WOODS[w].label, w === S.wood, sw(w))).join("")}</div>
         <div class="chips" style="margin-top:10px">${chip("mount", "Indoors", "Indoors", S.mount === "Indoors")}${chip("mount", "Outdoors", "Outdoors (weatherproof finish)", S.mount === "Outdoors")}</div>
-      </div>
-      <div><h3><i>6</i>Logo or picture (optional)</h3>
-        <div class="drop" id="dz-logo" role="button" tabindex="0">${S.logo ? `<b>✓ ${esc(S.logoName)}</b> · tap to change` : `<b>Add a logo</b> or simple drawing<small>Black on white works best. We'll carve the dark parts.</small>`}</div>
-        ${S.logo ? `<div class="chips" style="margin-top:10px">${chip("logoPos", "left", "Logo on the left", S.logoPos === "left")}${chip("logoPos", "top", "Logo on top", S.logoPos === "top")}${chip("logoDel", "1", "Remove logo", false)}</div>` : ""}
       </div>`;
   }
   function panelBoard() {
@@ -941,8 +857,8 @@
         <div class="chips">${chip("groove", "1", "Yes, add a groove", S.groove)}${chip("groove", "0", "No groove", !S.groove)}</div>
       </div>
       <div><h3><i>5</i>Engraving: text &amp; pictures</h3>
-        <div id="dz-items" style="display:grid;gap:12px">${S.items.map(itemCard).join("") || `<p class="adj-hint" style="margin:0">Add names, dates, a message or a picture to engrave. Pictures are traced into a clean line drawing.</p>`}</div>
-        <div class="chips" style="margin-top:12px"><button type="button" class="btn ghost small" id="dz-add-text">+ Add text</button><button type="button" class="btn ghost small" id="dz-add-pic">+ Add a picture</button></div>
+        <div id="dz-items" style="display:grid;gap:12px">${S.items.map(itemCard).join("") || `<p class="adj-hint" style="margin:0">Add names, dates, a message, a shape or a picture to engrave. Pictures are traced into a clean line drawing.</p>`}</div>
+        ${addRow()}
         <p class="adj-hint" style="margin:10px 0 0">Switch the preview to <b>Arrange</b> to drag anything into place, and drag its corner square to resize it.</p>
       </div>`;
   }
@@ -956,11 +872,11 @@
       </div>`;
     return `<div class="item-card" data-i="${n}">
         <div class="item-row"><span class="item-pic"><img src="${it.thumb}" alt=""></span><span class="item-name">${esc(it.name)}</span><button type="button" class="item-del" data-del="${n}" aria-label="Remove">×</button></div>
-        <label class="range"><span>Width</span><output data-o="size">${inch(it.size)}</output><input type="range" data-f="size" min="1" max="${S.W}" step="0.1" value="${it.size}"></label>
+        ${S.kind === "sign" ? "" : `<label class="range"><span>Width</span><output data-o="size">${inch(it.size)}</output><input type="range" data-f="size" min="1" max="${S.W}" step="0.1" value="${it.size}"></label>
         <div class="row2"><label class="range"><span>Stretch wide</span><output data-o="sx">${Math.round((it.sx || 1) * 100)}%</output><input type="range" data-f="sx" min="0.3" max="3" step="0.05" value="${it.sx || 1}"></label>
-        <label class="range"><span>Stretch tall</span><output data-o="sy">${Math.round((it.sy || 1) * 100)}%</output><input type="range" data-f="sy" min="0.3" max="3" step="0.05" value="${it.sy || 1}"></label></div>
-        <label class="range"><span>Trace detail</span><output data-o="thr">${Math.round(it.thr * 100)}%</output><input type="range" data-f="thr" min="0.1" max="0.9" step="0.01" value="${it.thr}"></label>
-        <div class="chips">${`<button type="button" class="chip${it.inv ? "" : " on"}" data-iinv="${n}" data-v="0">Engrave dark parts</button><button type="button" class="chip${it.inv ? " on" : ""}" data-iinv="${n}" data-v="1">Engrave light parts</button>`}</div>
+        <label class="range"><span>Stretch tall</span><output data-o="sy">${Math.round((it.sy || 1) * 100)}%</output><input type="range" data-f="sy" min="0.3" max="3" step="0.05" value="${it.sy || 1}"></label></div>`}
+        ${it.g ? "" : `<label class="range"><span>Trace detail</span><output data-o="thr">${Math.round(it.thr * 100)}%</output><input type="range" data-f="thr" min="0.1" max="0.9" step="0.01" value="${it.thr}"></label>
+        <div class="chips">${`<button type="button" class="chip${it.inv ? "" : " on"}" data-iinv="${n}" data-v="0">Engrave dark parts</button><button type="button" class="chip${it.inv ? " on" : ""}" data-iinv="${n}" data-v="1">Engrave light parts</button>`}</div>`}
       </div>`;
   }
   // pictures: shrink, keep the greyscale, and trace it to black-on-clear art
@@ -977,7 +893,7 @@
         size: Math.round(Math.min(S.W, S.H) * 0.45 * 4) / 4, x: S.W / 2, y: S.H / 2, thumb: t.toDataURL("image/jpeg", 0.8) };
       traceItem(it);
       S.items.push(it);
-      busy("Putting it on your board…", 85); await frame();
+      busy("Adding it to your design…", 85); await frame();
       rerenderControls(); rebuild(true);
     } catch (err) { busy(""); status(err.message || "Couldn't open that picture.", true); }
   }
@@ -1005,13 +921,13 @@
         <div class="summary" id="dz-summary"></div>
         <div class="status" id="dz-status"></div>
         <div>
-          <h3><i id="dz-sendn">${isSign ? (S.cut ? 8 : 7) : 6}</i>Send it to us</h3>
+          <h3><i id="dz-sendn">${isSign && S.cut ? 7 : 6}</i>Send it to us</h3>
           <div style="display:grid;gap:12px">
             <div class="row2"><label class="fld">Name *<input id="dz-name" autocomplete="name" value="${esc(f.name)}"></label><label class="fld">Phone<input id="dz-phone" type="tel" autocomplete="tel" value="${esc(f.phone)}"></label></div>
             <div class="row2"><label class="fld">Email *<input id="dz-email" type="email" autocomplete="email" value="${esc(f.email)}"></label><label class="fld">How many?<input id="dz-qty" type="number" min="1" step="1" value="${esc(f.qty)}"></label></div>
             <label class="fld">Notes (optional)<textarea id="dz-notes" placeholder="${isSign ? "Hanging hardware, deadline, colors…" : "Feet, finger grips, a gift deadline…"}">${esc(f.notes)}</textarea></label>
             <button class="btn" type="button" id="dz-send">Send my design <span class="arr">→</span></button>
-            <p class="form-note muted" id="dz-note" style="font-size:13px">We'll email you back with a price and timeline. Your 3D preview and layout are attached for us automatically.</p>
+            <p class="form-note muted" id="dz-note" style="font-size:13px">We'll email you back with a price and timeline. A 3D file of your design, a picture and the layout are attached for us automatically.</p>
           </div>
         </div>
       </div>
@@ -1021,63 +937,48 @@
   function rerenderControls() { const c = $("dz-controls"); if (!c) return; c.innerHTML = S.kind === "sign" ? panelSign() : panelBoard(); wireControls(); }
   function wireControls() {
     const c = $("dz-controls"); Site.numberBoxes(c); Site.addSliders(c, ["dz-w", "dz-h"]);
-    c.querySelectorAll("[data-line]").forEach((i) => i.addEventListener("input", () => { S.lines[+i.dataset.line].text = i.value; later(); }));
-    c.querySelectorAll("[data-lsize]").forEach((i) => i.addEventListener("change", () => { S.lines[+i.dataset.lsize].size = i.value; later(10); }));
-    const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; S[key] = v; rebuild(false); }); };
+    const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; if (S.kind === "sign") { const q = v / S[key]; for (const it of S.items) it[key === "W" ? "x" : "y"] *= q; if (q < 1) for (const it of S.items) it.size *= q; } S[key] = v; rebuild(false); }); };
     if (S.kind === "sign") { num("dz-w", "W", 4, 96); num("dz-h", "H", 3, 48); } else { num("dz-w", "W", 6, 36); num("dz-h", "H", 5, 24); }
     const d = $("dz-depth"); if (d) d.addEventListener("input", () => { S.depth = parseFloat(d.value); $("dz-depth-o").textContent = inch(S.depth); later(); });
-    const sn = $("dz-sendn"); if (sn && S.kind === "sign") sn.textContent = S.cut ? 8 : 7;
+    const sn = $("dz-sendn"); if (sn && S.kind === "sign") sn.textContent = S.cut ? 7 : 6;
     for (const [id, key] of [["dz-bh", "barH"], ["dz-fd", "footD"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = inch(S[key]); later(60); }); }
     for (const [id, key] of [["dz-sp", "spacing"], ["dz-th", "thick"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = Math.round(S[key] * 100) + "%"; later(60); }); }
-    const addL = $("dz-add-line"); if (addL) addL.addEventListener("click", () => { S.lines.push({ text: "", size: "M" }); rerenderControls(); const i = el.querySelector(`[data-line="${S.lines.length - 1}"]`); if (i) i.focus(); });
     if (S._hit) summary();
-    const t = $("dz-text"); if (t) t.addEventListener("input", () => { S.text = t.value; later(); });
-    const ts = $("dz-ts"); if (ts) ts.addEventListener("input", () => { S.textScale = parseFloat(ts.value); $("dz-ts-o").textContent = Math.round(S.textScale * 100) + "%"; later(60); });
     const addT = $("dz-add-text");
     if (addT) addT.addEventListener("click", () => {
+      if (S.kind === "sign") {      // under what is already there, at a third of its size
+        const o = selText(), sz = o ? o.size * 0.4 : S.H * 0.3, low = Object.values(S._hit || {}).reduce((a, r) => Math.min(a, r[1]), S.H); if (o) o.auto = false;
+        S.items.push({ type: "text", text: "YOUR TEXT", font: o ? o.font : "classic", size: sz, x: S.W / 2, y: o ? Math.max(S.H * 0.16, low - sz * 0.85) : S.H / 2, auto: !S.items.length }); S.sel = S.items.length - 1;
+        rerenderControls(); rebuild(true); const i = el.querySelector(`[data-i="${S.sel}"] [data-f="text"]`); if (i) { i.focus(); i.select(); } return;
+      }
       const n = S.items.filter((i) => i.type === "text").length;
       S.items.push({ type: "text", text: n ? "Est. 2026" : "The Amarios", font: n ? "classic" : "script", size: Math.round(Math.min(S.W, S.H) * (n ? 0.06 : 0.12) * 20) / 20, x: S.W / 2, y: S.H * Math.max(0.15, 0.3 - n * 0.1) });
       rerenderControls(); rebuild(true);
     });
+    const addS = $("dz-add-shape");
+    if (addS) addS.addEventListener("click", async () => {
+      const box = $("dz-shapes"); if (!box.hidden) { box.hidden = true; addS.setAttribute("aria-expanded", "false"); return; } addS.disabled = true; addS.textContent = "Loading shapes…";
+      try { await Site.loadScript("shapes.js"); await window.CarveShapes.ready(); if (!box.isConnected) return; box.hidden = false; addS.setAttribute("aria-expanded", "true"); window.CarveShapes.picker(box, addShape); } catch (err) { status("The shapes couldn't load. Please try again.", true); } finally { addS.disabled = false; addS.textContent = "+ Add a shape"; }
+    });
     const addP = $("dz-add-pic");
     if (addP) addP.addEventListener("click", () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => addPicture(i.files[0]); i.click(); });
-    c.querySelectorAll(".item-card").forEach((card) => {
+    c.querySelectorAll(".item-text input").forEach((i) => i.addEventListener("focus", () => { S.sel = +i.parentNode.dataset.i; const t = selText(), w = $("dz-font-for"); if (w) w.querySelector("span").textContent = t.text || "your text"; c.querySelectorAll('[data-g="font"]').forEach((q) => q.classList.toggle("on", q.dataset.k === t.font)); }));
+    c.querySelectorAll(".item-card, .item-text").forEach((card) => {
       const it = S.items[+card.dataset.i];
       card.querySelectorAll("[data-f]").forEach((inp) => inp.addEventListener(inp.type === "range" || inp.tagName === "INPUT" ? "input" : "change", () => {
         const f = inp.dataset.f;
-        it[f] = inp.type === "range" ? parseFloat(inp.value) : inp.value;
+        it[f] = inp.type === "range" ? parseFloat(inp.value) : inp.value; if (card.classList.contains("item-text") && $("dz-font-for")) $("dz-font-for").querySelector("span").textContent = it.text || "your text";
         const o = card.querySelector(`[data-o="${f}"]`); if (o) o.textContent = f === "thr" || f === "sx" || f === "sy" ? Math.round(it[f] * 100) + "%" : inch(it[f]);
         if (f === "thr") traceItem(it);
         later(f === "text" ? 140 : 60);
       }));
     });
-    c.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { S.items.splice(+b.dataset.del, 1); rerenderControls(); rebuild(true); }));
+    c.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { removeEl("item" + b.dataset.del); rerenderControls(); rebuild(true); }));
     c.querySelectorAll("[data-iinv]").forEach((b) => b.addEventListener("click", () => { const it = S.items[+b.dataset.iinv]; it.inv = b.dataset.v === "1"; traceItem(it); rerenderControls(); rebuild(true); }));
-    const logo = $("dz-logo");
-    if (logo) {
-      const pick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => openLogo(i.files[0]); i.click(); };
-      logo.addEventListener("click", pick);
-      logo.addEventListener("dragover", (e) => { e.preventDefault(); logo.classList.add("over"); });
-      logo.addEventListener("dragleave", () => logo.classList.remove("over"));
-      logo.addEventListener("drop", (e) => { e.preventDefault(); logo.classList.remove("over"); openLogo(e.dataTransfer.files[0]); });
-    }
   }
-  async function openLogo(file) {
-    if (!file) return;
-    try {
-      busy("Adding your logo…", 20); await frame();
-      const { blob, canvas } = await Site.shrinkImage(file, 900, 0.9);
-      busy("Tracing your logo…", 60); await frame();
-      // turn it into black art on transparent (dark parts = carved)
-      const x = canvas.getContext("2d"), im = x.getImageData(0, 0, canvas.width, canvas.height), d = im.data;
-      let sum = 0; for (let p = 0; p < d.length; p += 4) sum += 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-      const thr = Math.min(170, sum / (d.length / 4) * 0.85);
-      for (let p = 0; p < d.length; p += 4) { const v = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]; d[p] = d[p + 1] = d[p + 2] = 0; d[p + 3] = v < thr ? 255 : 0; }
-      x.putImageData(im, 0, 0);
-      S.logo = canvas; S.logoBlob = blob; S.logoName = file.name;
-      busy("Putting it on your sign…", 85); await frame();
-      rerenderControls(); rebuild(true);
-    } catch (err) { busy(""); status(err.message || "Couldn't open that picture.", true); }
+  function addShape(name, g, thumb) {
+    const art = window.CarveShapes.art(g), k = Math.min(S.W * 0.6 / art.width, S.H * 0.6 / art.height); S.items.push({ type: "img", name, g: true, art, thumb, size: Math.round(art.width * k * 20) / 20, x: S.W / 2, y: S.H / 2 });
+    const open = $("dz-shapes"), keep = open; rerenderControls(); const now = $("dz-shapes"); if (now && keep) { now.replaceWith(keep); $("dz-add-shape").setAttribute("aria-expanded", "true"); } rebuild(true); if (view !== "arrange") setView("arrange");
   }
   function wire() {
     wireControls();
@@ -1085,8 +986,8 @@
       const b = e.target.closest(".chip[data-g]"); if (!b) return;
       const g = b.dataset.g, k = b.dataset.k;
       let redraw = true, keep = true;
-      if (g === "textPos" || g === "logoPos") { S.textOff = [0, 0]; S.logoOff = [0, 0]; }
-      if (g === "font" || g === "style" || g === "paint" || g === "wood" || g === "wood2" || g === "wood3" || g === "pattern" || g === "textPos" || g === "mount" || g === "logoPos") S[g] = k;
+      if (g === "font") { const t = selText(); if (t) t.font = k; }
+      else if (g === "style" || g === "paint" || g === "wood" || g === "wood2" || g === "wood3" || g === "pattern" || g === "mount") S[g] = k;
       else if (g === "shape") { S.shape = k; keep = false; if (S.kind === "board" && k === "round") { S.H = S.W = Math.max(S.W, S.H); } }
       else if (g === "border") S.border = k === "1";
       else if (g === "join") S.join = k === "1";
@@ -1098,14 +999,13 @@
       }
       else if (g === "groove") S.groove = k === "1";
       else if (g === "T") { S.T = parseFloat(k); keep = false; }
-      else if (g === "logoDel") { S.logo = null; S.logoBlob = null; S.logoName = ""; }
       else redraw = false;
       if (!redraw) return;
       rerenderControls();
       if (g === "mount") { summary(); return; }
       rebuild(keep);
     });
-    $("dz-reset").addEventListener("click", () => { if (view === "arrange") { S.textOff = [0, 0]; S.logoOff = [0, 0]; S.textScale = 1; S.logoScale = 1; if (S.lines) S.lines.forEach((l) => { l.off = [0, 0]; l.sc = 1; }); rerenderControls(); rebuild(true); } else rebuild(false); });
+    $("dz-reset").addEventListener("click", () => { if (view === "arrange") { S.items.forEach((it) => { if (it.type === "img") it.sx = it.sy = 1; }); if (S.kind === "sign") { const t = S.items.find((i) => i.type === "text"); if (t && S.items.length === 1) t.auto = true; } rerenderControls(); rebuild(true); } else rebuild(false); });
     el.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
     arrangeEvents();
     for (const [id, key] of [["dz-name", "name"], ["dz-email", "email"], ["dz-phone", "phone"], ["dz-qty", "qty"], ["dz-notes", "notes"]]) $(id).addEventListener("input", (e) => { S.form[key] = e.target.value; });
@@ -1124,6 +1024,6 @@
       rebuild(false);
     },
     unmount() { ro && ro.disconnect(); ro = null; el = null; job++; },
-    _state: () => S,
+    _state: () => S, _stl: stlFile,
   };
 })();

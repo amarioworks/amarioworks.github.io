@@ -140,5 +140,27 @@
     if (made[name]) return made[name]; let e = null; for (const [, v] of LIST) e = e || v.find((q) => q[0] === name); if (!e) return null;
     return (made[name] = e.length === 2 ? shape(e[1]) : figures(e[1].split(" ").map((k) => k.replace("_", " ")), e[2], e[3] === "bust", e[3] === "baby"));
   }
-  window.CarveShapes = { list: LIST.map(([k, v]) => [k, v.map((q) => q[0])]), ready: font, get };
+  window.CarveShapes = { list: LIST.map(([k, v]) => [k, v.map((q) => q[0])]), ready: font, get, picker, art };
+  // clean two-level artwork of a shape: solid, with its inner lines left uncut
+  function art(g) {
+    const { n, m, H, out } = g, B = blur(H, n, m, Math.max(2, Math.round(Math.max(n, m) / 80))), cv = document.createElement("canvas"); cv.width = n + 4; cv.height = m + 4; const x = cv.getContext("2d"), im = x.createImageData(n, m);
+    for (let i = 0; i < n * m; i++) im.data[i * 4 + 3] = !out[i] && H[i] > 0.05 && H[i] > B[i] - 0.03 ? 255 : 0; x.putImageData(im, 2, 2); return cv;
+  }
+  const thumbs = {};
+  function thumb(g) {
+    const N = 116, cv = document.createElement("canvas"), k = 100 / Math.max(g.n, g.m), w = Math.round(g.n * k), h = Math.round(g.m * k), ox = (N - w) >> 1, oy = (N - h) >> 1, S = blur(g.H, g.n, g.m, Math.max(1, Math.round(0.4 / k))), z = new Float32Array(N * N).fill(0.1);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = Math.min(g.m - 1, Math.round(y / k)) * g.n + Math.min(g.n - 1, Math.round(x / k)); if (!g.out[q] && S[q] > 0.05) z[(y + oy) * N + x + ox] = 0.38 + 0.6 * S[q]; }
+    cv.width = cv.height = N; const c = cv.getContext("2d"), im = c.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, gx = (z[y * N + Math.min(N - 1, x + 1)] - z[y * N + Math.max(0, x - 1)]) * 5, gy = (z[Math.min(N - 1, y + 1) * N + x] - z[Math.max(0, y - 1) * N + x]) * 5, v = Math.max(0.1, (0.7 + 0.5 * gx + 0.6 * gy) / Math.sqrt(gx * gx + gy * gy + 1)) * 1.25; im.data[i * 4] = 206 * v; im.data[i * 4 + 1] = 164 * v; im.data[i * 4 + 2] = 118 * v; im.data[i * 4 + 3] = 255; }
+    c.putImageData(im, 0, 0); return cv.toDataURL("image/jpeg", 0.85);
+  }
+  function picker(box, onPick) {
+    let cat = 0, run = 0; const E = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;"); box.innerHTML = '<div class="chips sh-tabs"></div><div class="sh-grid"></div>';
+    const show = async () => {
+      const my = ++run, grid = box.lastChild; box.firstChild.innerHTML = LIST.map(([k], i) => `<button type="button" class="chip${i === cat ? " on" : ""}" data-sc="${i}">${E(k)}</button>`).join("");
+      grid.innerHTML = LIST[cat][1].map(([n]) => `<button type="button" data-sn="${E(n)}">${thumbs[n] ? `<img src="${thumbs[n]}" alt="">` : "<i></i>"}<span>${E(n)}</span></button>`).join("");
+      for (const b of [...grid.children]) { if (run !== my || !box.isConnected) return; const n = b.dataset.sn; if (thumbs[n]) continue; await new Promise((q) => setTimeout(q, 0)); const g = get(n); if (!g) { b.remove(); continue; } thumbs[n] = thumb(g); b.firstChild.outerHTML = `<img src="${thumbs[n]}" alt="">`; }
+    };
+    box.onclick = (e) => { const t = e.target.closest("[data-sc]"), s = e.target.closest("[data-sn]"); if (t) { cat = +t.dataset.sc; show(); } else if (s) { const n = s.dataset.sn, g = get(n); if (g) onPick(n, g, thumbs[n] || (thumbs[n] = thumb(g))); } }; show();
+  }
 })();
