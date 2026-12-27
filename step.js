@@ -43,11 +43,11 @@
   }
 
   /* ---------- the file ---------- */
-  const num = (v) => { const s = (Math.abs(v) < 5e-8 ? 0 : v).toFixed(7).replace(/0+$/, ""); return s; };
+  const num = (v) => { const s = (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).replace(/0+$/, ""); return s; };
   function Step(title) {
-    const L = [], add = (s) => { L.push(s); return "#" + L.length; }, solids = [], txt = (s) => String(s).replace(/[^\x20-\x7e]/g, "-").replace(/'/g, "''").replace(/\\/g, "/");
-    const pt = (p) => add(`CARTESIAN_POINT('',(${p.map(num).join()}))`), dir = (p) => { const l = Math.hypot(...p) || 1; return add(`DIRECTION('',(${p.map((v) => num(v / l)).join()}))`); };
-    const line = (a, b) => add(`LINE('',${pt(a)},${add(`VECTOR('',${dir([b[0] - a[0], b[1] - a[1], b[2] - a[2]])},1.)`)})`);
+    const L = [], had = new Map(), add = (s) => { L.push(s); return "#" + L.length; }, same = (s) => { let i = had.get(s); if (!i) had.set(s, (i = add(s))); return i; }, solids = [], txt = (s) => String(s).replace(/[^\x20-\x7e]/g, "-").replace(/'/g, "''").replace(/\\/g, "/");
+    const pt = (p) => same(`CARTESIAN_POINT('',(${p.map(num).join()}))`), dir = (p) => { const l = Math.hypot(...p) || 1; return same(`DIRECTION('',(${p.map((v) => num(v / l)).join()}))`); };
+    const line = (a, b) => add(`LINE('',${pt(a)},${same(`VECTOR('',${dir([b[0] - a[0], b[1] - a[1], b[2] - a[2]])},1.)`)})`);
     const plane = (p, n) => { const r = Math.abs(n[2]) > 0.9 * Math.hypot(...n) ? [1, 0, 0] : [0, 0, 1], k = (r[0] * n[0] + r[1] * n[1] + r[2] * n[2]) / (n[0] ** 2 + n[1] ** 2 + n[2] ** 2); return add(`PLANE('',${add(`AXIS2_PLACEMENT_3D('',${pt(p)},${dir(n)},${dir(r.map((v, i) => v - n[i] * k))})`)})`); };
     const spline = (P) => add(`B_SPLINE_CURVE_WITH_KNOTS('',3,(${P.map(pt).join()}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.)`);
     function body(name, M = (x, y, z) => [x, y, z]) {      // M: where the flat drawing sits in space (must not mirror)
@@ -63,7 +63,7 @@
         wall(S, zin, zout) { if (zin === zout) return; const lo = Math.min(zin, zout), hi = Math.max(zin, zout), keep = zin > zout;
           for (const c of S) { const n = c.length - 1, at = (p, z) => M(p[0], p[1], z), a = edge(c.map((p) => at(p, lo))), b = edge(c.map((p) => at(p, hi))), v0 = edge([at(c[0], lo), at(c[0], hi)]), v1 = edge([at(c[n], lo), at(c[n], hi)]), l = [a, v1, [b[0], !b[1]], [v0[0], !v0[1]]], d = sub(c[n], c[0]);
             if (n === 1) face([bound(keep ? l : back(l), true)], plane(at(c[0], lo), turn(keep ? [d[1], -d[0], 0] : [-d[1], d[0], 0])), true);
-            else face([bound(keep ? l : back(l), true)], add(`SURFACE_OF_LINEAR_EXTRUSION('',${spline(c.map((p) => at(p, lo)))},${add(`VECTOR('',${dir(turn([0, 0, 1]))},1.)`)})`), keep); } },
+            else face([bound(keep ? l : back(l), true)], add(`SURFACE_OF_LINEAR_EXTRUSION('',${spline(c.map((p) => at(p, lo)))},${same(`VECTOR('',${dir(turn([0, 0, 1]))},1.)`)})`), keep); } },
         block(outer, holes, z0, z1) { api.flat(outer, holes, z1); api.flat(outer, holes, z0, true); api.wall(outer, z1, z0); for (const h of holes) api.wall(h, z0, z1); },
         done() { solids.push(add(`MANIFOLD_SOLID_BREP('${txt(name)}',${add(`CLOSED_SHELL('',(${faces.join()}))`)})`)); },
       };
@@ -73,7 +73,7 @@
     function relief(name, Z, nx, ny, W, H, zb) {
       const B = body(name), kn = (n) => { const m = n - 3; return { k: Array.from({ length: m + 1 }, (_, i) => i / m), g: Array.from({ length: n }, (_, i) => { let s = 0; for (let j = 1; j <= 3; j++) s += Math.min(m, Math.max(0, i + j - 3)); return s / 3 / m; }) }; }, U = kn(nx), T = kn(ny), knots = (q) => `(${q.k.map((_, i) => i && i < q.k.length - 1 ? 1 : 4).join()})`, vals = (q) => `(${q.k.map(num).join()})`;
       const h = (gx, gy) => { const x = gx * (nx - 1), y = gy * (ny - 1), i = Math.min(nx - 2, x | 0), j = Math.min(ny - 2, y | 0), a = x - i, b = y - j, k = j * nx + i; return (Z[k] * (1 - a) + Z[k + 1] * a) * (1 - b) + (Z[k + nx] * (1 - a) + Z[k + nx + 1] * a) * b; };
-      const P = U.g.map((gx) => T.g.map((gy) => [gx * W, gy * H, h(gx, gy)])), I = P.map((c) => c.map(pt)), surf = add(`B_SPLINE_SURFACE_WITH_KNOTS('',3,3,(${I.map((c) => `(${c.join()})`).join()}),.UNSPECIFIED.,.F.,.F.,.F.,${knots(U)},${knots(T)},${vals(U)},${vals(T)},.UNSPECIFIED.)`);
+      const P = U.g.map((gx) => T.g.map((gy) => [gx * W, gy * H, Math.round(h(gx, gy) * 1e4) / 1e4])), I = P.map((c) => c.map(pt)), surf = add(`B_SPLINE_SURFACE_WITH_KNOTS('',3,3,(${I.map((c) => `(${c.join()})`).join()}),.UNSPECIFIED.,.F.,.F.,.F.,${knots(U)},${knots(T)},${vals(U)},${vals(T)},.UNSPECIFIED.)`);
       const cv = (ids, q) => add(`B_SPLINE_CURVE_WITH_KNOTS('',3,(${ids.join()}),.UNSPECIFIED.,.F.,.F.,${knots(q)},${vals(q)},.UNSPECIFIED.)`), c = [P[0][0], P[nx - 1][0], P[nx - 1][ny - 1], P[0][ny - 1]], d = c.map((p) => [p[0], p[1], zb]);
       const e = [B.edge(P.map((r) => r[0]), cv(I.map((r) => r[0]), U)), B.edge(P[nx - 1], cv(I[nx - 1], T)), B.edge(P.map((r) => r[ny - 1]), cv(I.map((r) => r[ny - 1]), U)), B.edge(P[0], cv(I[0], T))], no = ([id, f]) => [id, !f]; e[2] = no(e[2]); e[3] = no(e[3]);
       B.face([B.bound(e, true)], surf, true); const N = [[0, -1, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0]], base = d.map((p, i) => B.edge([p, d[(i + 1) % 4]])), post = d.map((p, i) => B.edge([p, c[i]]));

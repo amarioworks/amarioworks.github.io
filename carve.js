@@ -100,7 +100,6 @@
     return F.h((side ? dx : dy) / w, s, (d) => L - 2 * d, w);
   }
   const N_SAMPLES = SMALL_DEVICE ? 440 : 640;   // samples on the long side (preview + height map)
-  const STL_SAMPLES = 220;        // samples on the long side of the emailed STL (keeps it ~3–5 MB)
 
   /* ---------- state (kept while you browse the site) ---------- */
   const S = {
@@ -1005,31 +1004,9 @@
   }
 
   /* ---------- outputs for the order email ---------- */
-  function stlBlob() {
-    const c = cfg(), k = Math.min(1, ((S.frame.k === "none" ? STL_SAMPLES : STL_SAMPLES + 40) - 1) / (Math.max(S.nx, S.ny) - 1));
-    const nx = Math.max(2, Math.round((S.nx - 1) * k) + 1), ny = Math.max(2, Math.round((S.ny - 1) * k) + 1);
-    const Z = k < 1 ? resample(S.Z, S.nx, S.ny, nx, ny, false) : S.Z, dx = S.gW / (nx - 1);
-    const zb = -Math.abs(c.stock), loop = loopIdx(nx, ny), n = loop.length;
-    const T = 2 * (nx - 1) * (ny - 1) + 3 * n, buf = new ArrayBuffer(84 + 50 * T), dv = new DataView(buf), hdr = "AMARIOWORKS carving designer - inches - Z0 = top of stock";
-    for (let i = 0; i < 80; i++) dv.setUint8(i, i < hdr.length ? hdr.charCodeAt(i) : 32);
-    dv.setUint32(80, T, true);
-    let o = 84;
-    const tri = (a, b, d) => {
-      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
-      const qx = uy * vz - uz * vy, qy = uz * vx - ux * vz, qz = ux * vy - uy * vx, l = Math.hypot(qx, qy, qz) || 1;
-      dv.setFloat32(o, qx / l, true); dv.setFloat32(o + 4, qy / l, true); dv.setFloat32(o + 8, qz / l, true); o += 12;
-      for (const p of [a, b, d]) { dv.setFloat32(o, p[0], true); dv.setFloat32(o + 4, p[1], true); dv.setFloat32(o + 8, p[2], true); o += 12; }
-      o += 2;
-    };
-    const P = (i, j) => [i * dx, j * dx, Z[j * nx + i]];
-    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = P(i, j), b = P(i + 1, j), d = P(i + 1, j + 1), e = P(i, j + 1); tri(a, b, d); tri(a, d, e); }
-    const cx = (nx - 1) * dx / 2, cy = (ny - 1) * dx / 2;
-    for (let q = 0; q < n; q++) { const [i1, j1] = loop[q], [i2, j2] = loop[(q + 1) % n], a = P(i1, j1), b = P(i2, j2), a2 = [a[0], a[1], zb], b2 = [b[0], b[1], zb]; tri(a, a2, b2); tri(a, b2, b); tri([cx, cy, zb], b2, a2); }
-    return new Blob([buf], { type: "model/stl" });
-  }
   // the carving as one real solid: a smooth surface with flat sides and back
   async function stepBlob() {
-    await loadScript("step.js"); const c = cfg(), k = Math.min(1, 280 / Math.max(S.nx, S.ny)), nx = Math.max(8, Math.round(S.nx * k)), ny = Math.max(8, Math.round(S.ny * k)), F = window.StepFile.Step("AMARIOWORKS Carving"), dx = S.gW / (S.nx - 1);
+    await loadScript("step.js"); const c = cfg(), k = Math.min(1, 240 / Math.max(S.nx, S.ny)), nx = Math.max(8, Math.round(S.nx * k)), ny = Math.max(8, Math.round(S.ny * k)), F = window.StepFile.Step("AMARIOWORKS Carving"), dx = S.gW / (S.nx - 1);
     F.relief("Carving", k < 1 ? resample(S.Z, S.nx, S.ny, nx, ny) : S.Z, nx, ny, S.gW, dx * (S.ny - 1), -Math.abs(c.stock)); return F.file();
   }
   function heightPng() {
@@ -1152,14 +1129,12 @@
     try {
       const c = cfg();
       const [preview, hm] = await Promise.all([snapshot(), heightPng()]);
-      const stl = stlBlob();
       const base = (S.imgName.replace(/\.[^.]+$/, "") || "carving").replace(/[^\w-]+/g, "-").slice(0, 40);
       const files = [
         ...(S.from !== "shapes" && S.photoBlob ? [{ blob: S.photoBlob, name: `${base}-photo.jpg` }] : []),
         { blob: preview, name: `${base}-3d-preview.jpg` },
         { blob: hm, name: `${base}-heightmap.png` },
         { blob: await stepBlob(), name: `${base}-solid.step` },
-        { blob: stl, name: `${base}-relief.stl` },
       ];
       const total = files.reduce((n, x) => n + x.blob.size, 0);
       if (total > Site.MAX_ATTACH) files.pop();                 // drop the STL if it would be too big to email

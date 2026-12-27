@@ -610,7 +610,7 @@
       x.fillRect(X, Y - 20 * dpr, tw, 18 * dpr); x.fillStyle = "#111214"; x.fillText(label, X + 6 * dpr, Y - 7 * dpr);
     }
   }
-  function mockupPng() { return new Promise((res) => { const cv = document.createElement("canvas"); drawMockup(cv, Math.min(60, 2000 / Math.max(S.W, S.H)), false); cv.toBlob(res, "image/png"); }); }
+  function mockupPng() { return new Promise((res) => { const cv = document.createElement("canvas"); drawMockup(cv, Math.min(60, 1600 / Math.max(S.W, S.H)), false); const x = cv.getContext("2d"); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "destination-over"; x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height); cv.toBlob(res, "image/jpeg", 0.88); }); }
 
   /* ---------- arrange view: drag and resize text, logo and pictures ---------- */
   let view = "3d", drag = null, arrScale = 1;
@@ -720,7 +720,7 @@
     try {
       const [preview, art, mock] = await Promise.all([snapshot(), artworkPng(), mockupPng()]);
       const tag = S.kind === "sign" ? "sign" : "cutting-board";
-      const files = [{ blob: preview, name: `${tag}-3d-preview.jpg` }, { blob: mock, name: `${tag}-layout.png` }, { blob: art, name: `${tag}-cut-artwork.png` }];
+      const files = [{ blob: preview, name: `${tag}-3d-preview.jpg` }, { blob: mock, name: `${tag}-layout.jpg` }, { blob: art, name: `${tag}-cut-artwork.png` }];
       if (S.kind === "sign" && S.cut) files.push({ blob: cutSvg(), name: "sign-cut-outline.svg" });
       files.push({ blob: await stepFile(), name: `${tag}-3d.step` });
       S.items.filter((i) => i.type === "img" && i.blob).slice(0, 4).forEach((i, n) => files.push({ blob: i.blob, name: `customer-picture-${n + 1}.jpg` }));

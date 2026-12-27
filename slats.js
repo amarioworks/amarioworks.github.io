@@ -280,10 +280,14 @@
     const s = $("sl-summary"); if (!s) return; const row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
     s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== n ? ` (${list.length} pieces)` : ""}`) + row("Depth", S.models.length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (stats.long > 96 ? row("Note", "Slats over 8 ft are joined from two lengths") : "");
   }
+  function slim(P) {      // leave out points that sit on straight runs (within 0.004")
+    const keep = new Uint8Array(P.length), st = [[0, P.length - 1]]; keep[0] = keep[P.length - 1] = 1;
+    while (st.length) { const [a, b] = st.pop(), [s0, d0] = P[a], [s1, d1] = P[b]; let m = 0.004, k = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(P[i][1] - d0 - (d1 - d0) * (P[i][0] - s0) / (s1 - s0)); if (e > m) { m = e; k = i; } } if (k > 0) { keep[k] = 1; st.push([a, k], [k, b]); } } return P.filter((_, i) => keep[i]);
+  }
   function dxf() {   // every piece laid flat and numbered, in inches, for CAD/CAM
     const o = ["0", "SECTION", "2", "ENTITIES"]; let y = 0; const f = (v) => v.toFixed(3);
     for (const p of stats.list) {
-      const s0 = p.pts[0][0], line = S.pattern === "flat" && !S.models.length ? [p.pts[0], p.pts[p.pts.length - 1]] : p.pts, loop = [[0, 0], [p.len, 0], ...line.slice().reverse().map(([s, d]) => [s - s0, d])];
+      const s0 = p.pts[0][0], line = S.pattern === "flat" && !S.models.length ? [p.pts[0], p.pts[p.pts.length - 1]] : slim(p.pts), loop = [[0, 0], [p.len, 0], ...line.slice().reverse().map(([s, d]) => [s - s0, d])];
       o.push("0", "POLYLINE", "8", "SLATS", "66", "1", "70", "1", "10", "0", "20", "0", "30", "0"); for (const [a, b] of loop) o.push("0", "VERTEX", "8", "SLATS", "10", f(a), "20", f(y + b), "30", "0"); o.push("0", "SEQEND", "8", "SLATS");
       o.push("0", "TEXT", "8", "LABELS", "10", f(1), "20", f(y + 0.35), "30", "0", "40", "0.5", "1", p.name); y += p.deep + 1;
     }
@@ -293,7 +297,7 @@
     await Site.loadScript("step.js"); const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2;
     for (const p of stats.list) {
       const s0 = p.pts[0][0], front = [], P = p.pts.map(([s, d]) => [s, d]), n = P.length - 1, straight = P.every(([s, d]) => Math.abs(d - P[0][1] - (P[n][1] - P[0][1]) * (s - s0) / p.len) < 0.003);
-      if (straight) front.push([P[n], P[0]]); else Q.smoothRun(P.slice().reverse(), S.models.length ? 0.02 : 0.006, front);
+      if (straight) front.push([P[n], P[0]]); else Q.smoothRun(P.slice().reverse(), S.models.length ? 0.02 : 0.01, front);
       for (const c of front) if (c.length === 4) for (const [q, e, o] of [[c[1], c[0], c[3]], [c[2], c[3], c[0]]]) { const run = (o[0] - e[0]) / 2, x = q[0] - e[0]; if (x * run < 0) q[0] = e[0]; else if (Math.abs(x) > Math.abs(run)) { const f = run / x; q[0] = e[0] + x * f; q[1] = e[1] + (q[1] - e[1]) * f; } }      // a slat's front never doubles back
       const a = [s0, 0], b = [P[n][0], 0], loop = [[a, b], [b, P[n]], ...front, [P[0], a]], B = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z]), w = v ? p.c : -p.c; B.block(loop, [], w - h, w + h); B.done();
     }
