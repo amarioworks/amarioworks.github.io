@@ -7,7 +7,8 @@
     "area": "Serving your town and surrounding areas",
     "formEndpoint": "",
     "instagram": "amarioworks",
-    "instagramFeed": ""
+    "instagramFeed": "",
+    "invoiceTab": true
   },
   "hero": {
     "eyebrow": "Handcrafted in our shop",

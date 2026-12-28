@@ -84,6 +84,7 @@
     if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1] };
     if (parts[0] === "tools") return { view: "tools" };
     if (parts[0] === "plans") return { view: "plans" };
+    if (parts[0] === "invoice") return { view: "invoice" };
     if (parts[0] === "shop") return parts[1] ? { view: "product", id: parts[1] } : { view: "shop" };
     if (parts[0] === "order" || parts[0] === "quote") {
       if (ORDER_ALIAS[parts[1]]) parts[1] = ORDER_ALIAS[parts[1]];
@@ -895,6 +896,7 @@
     else if (r.view === "tools") html = toolsPage();
     else if (r.view === "shop") html = shopPage();
     else if (r.view === "plans") html = plansPage();
+    else if (r.view === "invoice") html = `<div id="inv-app"><div class="page wrap"><div class="empty-state"><div class="spin"></div>Loading…</div></div></div>`;
     else if (r.view === "product") html = productPage(r);
     else {
       const cat = Site.findCategory(r.cat);
@@ -912,6 +914,8 @@
     bindGlobals();
     wireOrderForm();
     if (r.view === "carving") mountCarving();
+    if (r.view === "invoice") openTool("inv-app", "invoice.js", (el) => window.Invoice.mount(el, Site.content.site), false);
+    const it = document.getElementById("invoice-tab"); if (it) it.hidden = Site.content.site.invoiceTab === false;
     if (r.view === "design") mountDesigner(r.kind);
     if (r.view === "tools") wireTools();
     if (r.view === "tools" || r.view === "order") Site.warmTools();
@@ -920,7 +924,7 @@
       const h = a.getAttribute("href").replace(/^#\/?/, "");
       a.classList.toggle("on", !!h && ((h === "work" && (r.view === "category" || r.view === "item")) || h === r.view || h === r.anchor));
     });
-    document.title = r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Custom order · ${Site.content.site.name}` : r.view === "work" ? `Our work · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
+    document.title = r.view === "invoice" ? `Invoice maker · ${Site.content.site.name}` : r.view === "carving" ? `Carving designer · ${Site.content.site.name}` : r.view === "order" ? `Custom order · ${Site.content.site.name}` : r.view === "work" ? `Our work · ${Site.content.site.name}` : `${Site.content.site.name} · ${Site.content.site.tagline}`;
     const viewKey = r.view + (r.mode || "") + (r.cat || "") + (r.item || "");
     if (r.view === "home" && r.anchor) document.getElementById(r.anchor)?.scrollIntoView();
     else if (viewKey !== lastView) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
