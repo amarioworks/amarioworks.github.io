@@ -62,7 +62,7 @@
         const l = document.createElement("link"); l.rel = "stylesheet"; l.href = FONT_CSS; document.head.appendChild(l);
       }
       fontsReady = Promise.race([
-        Promise.all(Object.values(FONTS).map((f) => document.fonts.load(`${f.w} 60px ${f.css}`).catch(() => null))),
+        Promise.all(Object.values(FONTS).filter((f) => !f.more).map((f) => document.fonts.load(`${f.w} 60px ${f.css}`).catch(() => null))),
         sleep(4000),
       ]);
     }
@@ -215,12 +215,12 @@
   }
   function glyphGap(font, a, b) { const A = profile(font, a).R, B = profile(font, b).L; let g = Infinity; for (let j = 0; j < A.length; j++) g = Math.min(g, B[j] - A[j]); return g; }
   // Measures a line by its ink (what is really cut), at 100 px, letter by letter so the spacing can be tightened until letters join.
-  function inkLine(x, text, font) {
+  function inkLine(x, text, font, grow = 0) {
     const f = FONTS[font], chars = [...text], sp = S.cut ? S.spacing || 0 : 0, join = S.cut && S.join, thick = S.cut ? S.thick || 0 : 0;
     x.font = `${f.w} 100px ${f.css}`; x.textAlign = "left"; x.textBaseline = "alphabetic";
     const runs = !sp && !join ? [[text, 0]] : chars.map((c, i) => [c, x.measureText(chars.slice(0, i + 1).join("")).width - x.measureText(c).width + i * sp * 100]);
     if (join) {   // slide each letter left until it just touches the one before it (never further apart, so script stays as drawn)
-      const need = 3 - thick * 12; let shift = 0;
+      const need = 3 - thick * 12 - grow * 2; let shift = 0;
       for (let i = 1; i < runs.length; i++) {
         runs[i][1] -= shift;
         if (!runs[i][0].trim() || !runs[i - 1][0].trim()) continue;
@@ -230,7 +230,7 @@
     }
     let l = 1e9, r = -1e9, t = -1e9, b = 1e9;
     for (const [s, dx] of runs) { if (!s.trim()) continue; const m = x.measureText(s); l = Math.min(l, dx - m.actualBoundingBoxLeft); r = Math.max(r, dx + m.actualBoundingBoxRight); t = Math.max(t, m.actualBoundingBoxAscent); b = Math.min(b, -m.actualBoundingBoxDescent); }
-    const g = thick * 6;                             // "thicken" grows every stroke outward
+    const g = thick * 6 + grow;                             // "thicken" grows every stroke outward
     return { runs, l: l - g, r: r + g, t: t + g, b: b - g, g, w: r - l + 2 * g, h: t - b + 2 * g };
   }
   // where every item sits: { item0: { ink, u, rect } }, in inches
@@ -240,7 +240,7 @@
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0);
     S.items.forEach((it, n) => {
       if (it.type === "text") {
-        if (!it.text.trim()) return; const ink = inkLine(x, it.text, it.font);
+        if (!it.text.trim()) return; const ink = inkLine(x, it.text, it.font, it.grow);
         if (it.auto) {      // fill the space there is
           let m = S.cut ? Math.min(W, H) * 0.08 : S.border ? Math.min(W, H) * 0.12 + 0.35 : Math.min(W, H) * 0.08 + 0.2, bx = m, by = m + bar, bw = W - 2 * m, bh = (S.shape === "arch" && !S.cut ? H * 0.78 : H) - 2 * m - bar; if (S.shape === "oval" && !S.cut) { bx = W * 0.17; bw = W * 0.66; by = H * 0.22; bh = H * 0.56; }
           it.size = Math.min(bw / ink.w, bh / ink.h) * 100; it.x = bx + bw / 2; it.y = by + bh / 2;
@@ -616,7 +616,7 @@
   let view = "3d", drag = null, arrScale = 1;
   const keys = () => Object.keys(S._hit || {}).filter((k) => S._hit[k]);
   const isLine = (k) => (S.items[+k.slice(4)] || {}).type === "text";
-  const labelFor = (k) => { const it = S.items[+k.slice(4)] || {}; return it.type === "text" ? "text" : it.g ? it.name.toLowerCase() : "picture"; };
+  const labelFor = (k) => { const it = S.items[+k.slice(4)] || {}; return it.type === "text" ? "text" : it.g ? it.name.toLowerCase() : it.imp ? "sign" : "picture"; };
   const isPic = (k) => (S.items[+k.slice(4)] || {}).type === "img";
   const clampS = (v) => Math.min(5, Math.max(0.2, v));
   function removeEl(k) { S.items.splice(+k.slice(4), 1); if (S.sel >= S.items.length) S.sel = 0; }
@@ -725,7 +725,7 @@
       files.push({ blob: await stepFile(), name: `${tag}-3d.step` });
       S.items.filter((i) => i.type === "img" && i.blob).slice(0, 4).forEach((i, n) => files.push({ blob: i.blob, name: `customer-picture-${n + 1}.jpg` }));
       const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "3D file": `${tag}-3d.step, a real solid at true size`, "Files attached": files.map((x) => x.name).join(", ") };
-      const list = S.items.map((it, n) => ({ it, r: (S._hit || {})["item" + n] })).filter((o) => o.r).map(({ it, r }, n) => `${n + 1}. ${it.type === "text" ? `Text "${it.text}" (${FONTS[it.font].label})` : `${it.g ? "Shape" : "Picture"}: ${it.name}`}, ${inch(r[2] - r[0])} × ${inch(r[3] - r[1])}, centre ${inch((r[0] + r[2]) / 2)} from left and ${inch((r[1] + r[3]) / 2)} from bottom`).join(" | ") || "None";
+      const list = S.items.map((it, n) => ({ it, r: (S._hit || {})["item" + n] })).filter((o) => o.r).map(({ it, r }, n) => `${n + 1}. ${it.type === "text" ? `Text "${it.text}" (${FONTS[it.font].label})` : `${it.g ? "Shape" : it.imp ? "Sign shape from a picture" : "Picture"}: ${it.name}`}, ${inch(r[2] - r[0])} × ${inch(r[3] - r[1])}, centre ${inch((r[0] + r[2]) / 2)} from left and ${inch((r[1] + r[3]) / 2)} from bottom`).join(" | ") || "None";
       let fields, subject;
       if (S.kind === "sign") {
         fields = {
@@ -775,12 +775,12 @@
     const jn = $("dz-join"); if (jn) { jn.classList.toggle("ok", S._parts === 1); jn.textContent = S._parts === 1 ? "✓ Everything is joined into 1 solid piece." : `${piecesText()}. ${S._parts ? "Overlap them to join them. In Arrange, loose pieces are outlined in red." : ""}`; }
   }
   const selText = () => { const t = S.items[S.sel]; return t && t.type === "text" ? t : S.items.find((i) => i.type === "text"); };
-  const addRow = () => `<div class="chips" style="margin-top:12px"><button type="button" class="btn ghost small" id="dz-add-text">+ Add text</button><button type="button" class="btn ghost small" id="dz-add-shape" aria-expanded="false">+ Add a shape</button><button type="button" class="btn ghost small" id="dz-add-pic">+ Add a picture</button></div><div id="dz-shapes" hidden></div>`;
+  const addRow = () => `<div class="chips" style="margin-top:12px"><button type="button" class="btn ghost small" id="dz-add-text">+ Add text</button><button type="button" class="btn ghost small" id="dz-add-shape" aria-expanded="false">+ Add a shape</button><button type="button" class="btn ghost small" id="dz-add-pic">+ Add a picture</button>${S.kind === "sign" ? `<button type="button" class="btn small" id="dz-add-sign">Import a sign from a photo</button>` : ""}</div><div id="dz-shapes" hidden></div>`;
   const signItems = () => `<div id="dz-items" style="display:grid;gap:10px">${S.items.map((it, n) => it.type === "text"
     ? `<div class="item-row item-text" data-i="${n}"><input class="dz-in" data-f="text" value="${esc(it.text)}" maxlength="60" placeholder="Type your text" aria-label="Text">${S.items.length > 1 ? `<button type="button" class="item-del" data-del="${n}" aria-label="Remove this text">×</button>` : ""}</div>` : itemCard(it, n)).join("")}</div>${addRow()}
         <p class="adj-hint" style="margin:10px 0 0">Switch the preview to <b>Arrange</b> to drag anything into place. Pull its corner square to resize it.</p>`;
   const lettering = () => { const t = selText(), many = S.items.filter((i) => i.type === "text").length > 1; return t ? `<p class="adj-hint" id="dz-font-for" style="margin:0 0 10px"${many ? "" : " hidden"}>For “<span>${esc(t.text || "your text")}</span>”. Tap another text box to change that one.</p>
-        <div class="chips">${Object.entries(FONTS).map(([k, v]) => chip("font", k, v.label, k === t.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" ? 20 : 15}px`)).join("")}</div>` : `<p class="adj-hint" style="margin:0">Add some text to pick its lettering.</p>`; };
+        <div class="chips">${Object.entries(FONTS).filter(([k, v]) => !v.more || S._more || k === t.font || (t.alts || []).includes(k)).map(([k, v]) => chip("font", k, v.label, k === t.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" || v.more ? 20 : 15}px`)).join("")}${S._more ? "" : `<button type="button" class="chip" id="dz-more-fonts">More lettering…</button>`}</div>` : `<p class="adj-hint" style="margin:0">Add some text to pick its lettering.</p>`; };
   function panelCut(kindRow, swp) {
     return `
       <div><h3><i>1</i>Text &amp; elements</h3>${kindRow}
@@ -884,7 +884,7 @@
         ${S.kind === "sign" ? "" : `<label class="range"><span>Width</span><output data-o="size">${inch(it.size)}</output><input type="range" data-f="size" min="1" max="${S.W}" step="0.1" value="${it.size}"></label>
         <div class="row2"><label class="range"><span>Stretch wide</span><output data-o="sx">${Math.round((it.sx || 1) * 100)}%</output><input type="range" data-f="sx" min="0.3" max="3" step="0.05" value="${it.sx || 1}"></label>
         <label class="range"><span>Stretch tall</span><output data-o="sy">${Math.round((it.sy || 1) * 100)}%</output><input type="range" data-f="sy" min="0.3" max="3" step="0.05" value="${it.sy || 1}"></label></div>`}
-        ${it.g ? "" : `<label class="range"><span>Trace detail</span><output data-o="thr">${Math.round(it.thr * 100)}%</output><input type="range" data-f="thr" min="0.1" max="0.9" step="0.01" value="${it.thr}"></label>
+        ${it.imp ? `<div class="chips"><button type="button" class="chip" data-imp="${n}">Edit or change words</button><button type="button" class="chip" data-copy="${n}">Make a copy</button></div>` : it.g ? "" : `<label class="range"><span>Trace detail</span><output data-o="thr">${Math.round(it.thr * 100)}%</output><input type="range" data-f="thr" min="0.1" max="0.9" step="0.01" value="${it.thr}"></label>
         <div class="chips">${`<button type="button" class="chip${it.inv ? "" : " on"}" data-iinv="${n}" data-v="0">Engrave dark parts</button><button type="button" class="chip${it.inv ? " on" : ""}" data-iinv="${n}" data-v="1">Engrave light parts</button>`}</div>`}
       </div>`;
   }
@@ -904,6 +904,33 @@
       S.items.push(it);
       busy("Adding it to your design…", 85); await frame();
       rerenderControls(); rebuild(true);
+    } catch (err) { busy(""); status(err.message || "Couldn't open that picture.", true); }
+  }
+  /* ---------- a sign from a photo: becomes a cut shape, and its words can be changed in matching lettering ---------- */
+  async function signTool() { await Site.loadScript("importsign.js"); for (const [k, f] of Object.entries(window.ImportSign.FONTS)) FONTS[k] = f; return window.ImportSign; }
+  async function importSign(file, n) {      // n: the element to edit again
+    const old = n === undefined ? null : S.items[n], home = S; if (!old && !file) return;
+    try {
+      busy("Opening your picture…", 20); const tool = await signTool(); await loadFonts(); const pic = old ? null : await Site.shrinkImage(file, 1600, 0.9); busy("");
+      const r = await tool.open(old ? { ed: old.ed, all: FONTS } : { canvas: pic.canvas, blob: pic.blob, name: file.name, all: FONTS }); if (!r || S !== home || !el) return;
+      await tool.load(r.words.map((w) => w.font));
+      const boxes = [r.box, ...r.bits.map((b) => b.box), ...r.words.map((w) => [w.cx - w.w / 2, w.cy - w.h / 2, w.cx + w.w / 2, w.cy + w.h / 2])].filter(Boolean), X0 = Math.min(...boxes.map((b) => b[0])), X1 = Math.max(...boxes.map((b) => b[2])), Y0 = Math.min(...boxes.map((b) => b[1])), Y1 = Math.max(...boxes.map((b) => b[3])), w = X1 - X0, h = Y1 - Y0;
+      let sx = 1, sy = 1, u, left, top;      // u: inches per picture dot; left, top: where the picture's corner sits on the sign
+      if (old) { const q = (S._hit || {})["item" + n]; sx = old.sx || 1; sy = old.sy || 1; u = old.size / (old.box[2] - old.box[0]); left = q[0] - old.box[0] * u * sx; top = q[3] + old.box[1] * u * sy; }
+      else {
+        const first = S.items.length === 1 && S.items[0].auto && S.items[0].text === "THE AMARIO FAMILY" || !S.items.length;
+        if (first) {      // nothing designed yet: the picture is the whole sign, letters only, sized to fit
+          S.items = []; S.cut = true; S._cutSeen = true; S.paint = "none"; S.stand = "none"; S.spacing = S.thick = 0; S.join = r.one; const long = Math.max(S.W, S.H, 12), k = Math.min(long / w, 46 / h); S.W = Math.max(4, Math.round(w * k * 1.04 * 2) / 2); S.H = Math.max(3, Math.round(h * k * 1.04 * 2) / 2);
+        }
+        const m = first ? 0.96 : 0.6; u = Math.min(S.W * m / w, S.H * m / h); left = S.W / 2 - (X0 + w / 2) * u; top = S.H / 2 + (Y0 + h / 2) * u;
+      }
+      const place = (b) => ({ x: left + (b[0] + b[2]) / 2 * u * sx, y: top - (b[1] + b[3]) / 2 * u * sy, size: (b[2] - b[0]) * u, sx, sy }), add = [];
+      if (r.art) add.push({ type: "img", imp: true, name: r.name || (old && old.name) || "Imported sign", blob: r.blob, art: r.art, box: r.box, thumb: r.thumb, ed: r.ed, ...place(r.box) });
+      for (const b of r.bits) { const t = document.createElement("canvas"); t.width = 80; t.height = Math.max(1, Math.round(80 * b.art.height / b.art.width)); const x = t.getContext("2d"); x.drawImage(b.art, 0, 0, 80, t.height); add.push({ type: "img", imp: true, name: "Piece of the sign", art: b.art, box: [0, 0, b.art.width, b.art.height], thumb: t.toDataURL(), ed: b.ed, ...place(b.box) }); }
+      if (old) S.items.splice(n, 1, ...add); else S.items.push(...add);
+      for (const q of r.words) S.items.push({ type: "text", text: q.text, font: q.font, grow: q.grow, alts: q.alts, size: q.px * 100 * u * Math.sqrt(sx * sy), x: left + q.cx * u * sx, y: top - q.cy * u * sy, auto: false });
+      if (r.words.length) { S.sel = S.items.length - 1; if (S.cut) S.join = true; } else if (S.sel >= S.items.length) S.sel = 0;
+      S._hit = null; S._maps = null; rerenderControls(); setView("arrange"); rebuild(false);
     } catch (err) { busy(""); status(err.message || "Couldn't open that picture.", true); }
   }
   function traceItem(it) {
@@ -971,6 +998,10 @@
     });
     const addP = $("dz-add-pic");
     if (addP) addP.addEventListener("click", () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => addPicture(i.files[0]); i.click(); });
+    const addG = $("dz-add-sign"); if (addG) addG.addEventListener("click", () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => importSign(i.files[0]); i.click(); });
+    c.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => importSign(null, +b.dataset.imp)));
+    c.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { const it = S.items[+b.dataset.copy]; S.items.push({ ...it, blob: null, x: Math.min(S.W, it.x + S.W * 0.06), y: Math.max(0, it.y - S.H * 0.06) }); rerenderControls(); setView("arrange"); rebuild(true); }));
+    const moreF = $("dz-more-fonts"); if (moreF) moreF.addEventListener("click", async () => { moreF.disabled = true; moreF.textContent = "Loading…"; try { await (await signTool()).load(); S._more = true; } catch { status("The lettering couldn't load. Please try again.", true); } rerenderControls(); });
     c.querySelectorAll(".item-text input").forEach((i) => i.addEventListener("focus", () => { S.sel = +i.parentNode.dataset.i; const t = selText(), w = $("dz-font-for"); if (w) w.querySelector("span").textContent = t.text || "your text"; c.querySelectorAll('[data-g="font"]').forEach((q) => q.classList.toggle("on", q.dataset.k === t.font)); }));
     c.querySelectorAll(".item-card, .item-text").forEach((card) => {
       const it = S.items[+card.dataset.i];
