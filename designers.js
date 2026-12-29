@@ -789,7 +789,7 @@
     ? `<div class="item-row item-text" data-i="${n}"><input class="dz-in" data-f="text" value="${esc(it.text)}" maxlength="60" placeholder="Type your text" aria-label="Text">${S.items.length > 1 ? `<button type="button" class="item-del" data-del="${n}" aria-label="Remove this text">×</button>` : ""}</div>` : itemCard(it, n)).join("")}</div>${addRow()}
         <p class="adj-hint" style="margin:10px 0 0">Tap <b>Arrange</b> on the preview to move or resize things.</p>`;
   const lettering = () => { const t = selText(), many = S.items.filter((i) => i.type === "text").length > 1; return t ? `<p class="adj-hint" id="dz-font-for" style="margin:0 0 10px"${many ? "" : " hidden"}>For “<span>${esc(t.text || "your text")}</span>”. </p>
-        <div class="chips">${Object.entries(FONTS).filter(([k, v]) => !v.more || S._more || k === t.font || (t.alts || []).includes(k)).map(([k, v]) => chip("font", k, v.label, k === t.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" || v.more ? 20 : 15}px`)).join("")}${S._more ? "" : `<button type="button" class="chip" id="dz-more-fonts">More lettering…</button>`}</div>` : `<p class="adj-hint" style="margin:0">Add some text to pick its lettering.</p>`; };
+        <div class="chips${S._more ? " font-all" : ""}">${Object.entries(FONTS).filter(([k, v]) => !v.more || S._more || k === t.font || (t.alts || []).includes(k)).map(([k, v]) => chip("font", k, v.label, k === t.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" || v.more ? 20 : 15}px`)).join("")}${S._more ? "" : `<button type="button" class="chip" id="dz-more-fonts" aria-expanded="false">More lettering…</button>`}</div>${S._more ? `<button type="button" class="chip" id="dz-more-fonts" aria-expanded="true" style="margin-top:10px">Show less ▴</button>` : ""}` : `<p class="adj-hint" style="margin:0">Add some text to pick its lettering.</p>`; };
   const sizeRow = (a, b2, lo, hi) => `<div class="row2"><label class="fld">${a} (inches)<input id="dz-w" type="number" min="${lo[0]}" max="${hi[0]}" step="0.5" value="${S.W}"></label><label class="fld">${b2} (inches)<input id="dz-h" type="number" min="${lo[1]}" max="${hi[1]}" step="0.5" value="${S.H}"></label></div>`;
   const thickRow = (label, list) => `<div class="adj-label">${label}</div><div class="chips">${list.map((t) => chip("T", String(t), inch(t), t === S.T)).join("")}</div>`;
   const gap = (t) => `<div class="adj-label" style="margin:14px 0 8px">${t}</div>`;
@@ -957,7 +957,7 @@
     </div>`;
     wire();
   }
-  function rerenderControls() { const c = $("dz-controls"); if (!c) return; c.innerHTML = S.kind === "sign" ? panelSign() : panelBoard(); wireControls(); }
+  function rerenderControls() { const c = $("dz-controls"); if (!c) return; const was = c.querySelector(".font-all"), at = was ? was.scrollTop : 0; c.innerHTML = S.kind === "sign" ? panelSign() : panelBoard(); wireControls(); const now = c.querySelector(".font-all"); if (now) now.scrollTop = at; }
   function wireControls() {
     const c = $("dz-controls"); Site.numberBoxes(c); Site.addSliders(c, ["dz-w", "dz-h"]);
     const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; if (S.kind === "sign") { const q = v / S[key]; for (const it of S.items) it[key === "W" ? "x" : "y"] *= q; if (q < 1) for (const it of S.items) it.size *= q; } S[key] = v; rebuild(false); }); };
@@ -988,7 +988,7 @@
     const addG = $("dz-add-sign"); if (addG) addG.addEventListener("click", () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => importSign(i.files[0]); i.click(); });
     c.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => importSign(null, +b.dataset.imp)));
     c.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { const it = S.items[+b.dataset.copy]; S.items.push({ ...it, blob: null, x: Math.min(S.W, it.x + S.W * 0.06), y: Math.max(0, it.y - S.H * 0.06) }); rerenderControls(); setView("arrange"); rebuild(true); }));
-    const moreF = $("dz-more-fonts"); if (moreF) moreF.addEventListener("click", async () => { moreF.disabled = true; moreF.textContent = "Loading…"; try { await (await signTool()).load(); S._more = true; } catch { status("The lettering couldn't load. Please try again.", true); } rerenderControls(); });
+    const moreF = $("dz-more-fonts"); if (moreF) moreF.addEventListener("click", async () => { if (S._more) { S._more = false; rerenderControls(); return; } moreF.disabled = true; moreF.textContent = "Loading…"; try { await (await signTool()).load(); S._more = true; } catch { status("The lettering couldn't load. Please try again.", true); } rerenderControls(); });
     c.querySelectorAll(".item-text input").forEach((i) => i.addEventListener("focus", () => { S.sel = +i.parentNode.dataset.i; const t = selText(), w = $("dz-font-for"); if (w) w.querySelector("span").textContent = t.text || "your text"; c.querySelectorAll('[data-g="font"]').forEach((q) => q.classList.toggle("on", q.dataset.k === t.font)); }));
     c.querySelectorAll(".item-card, .item-text").forEach((card) => {
       const it = S.items[+card.dataset.i];
