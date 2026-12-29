@@ -659,12 +659,14 @@
   function syncEditor() { const b = $("cv-items"), t = picked(); if (!b || !t) return; for (const f of FIELDS) { const i = b.querySelector(`[data-pf="${f[0]}"]`); if (i) { i.value = f[5](t); i.dispatchEvent(new Event("sync")); } } }
   function paintItems() {
     const b = $("cv-items"); if (!b) return; const t = picked(), lim = (f) => (f[0] === "size" ? [f[2], Math.ceil(Math.max(S.W, S.H) * 1.5)] : f[0] === "x" ? [-Math.ceil(S.W * 0.1), Math.ceil(S.W * 1.1)] : f[0] === "y" ? [-Math.ceil(S.H * 0.1), Math.ceil(S.H * 1.1)] : [f[2], f[3]]);
+    const boxes = (want) => `<div class="adj-boxes">${FIELDS.filter((f) => want.includes(f[0])).map((f) => { const [lo, hi] = lim(f), v = f[5](t); return `<label class="range"><span>${typeof f[1] === "function" ? f[1](t) : f[1]}</span><output${f[0] === "rot" ? ' data-u="°"' : ""}>${f[7](v)}</output><input type="range" data-pf="${f[0]}" min="${lo}" max="${hi}" step="${f[4]}" value="${v}"></label>`; }).join("")}</div>`;
     b.innerHTML = !S.items.length ? "" : `<div class="adj-label">On the board (${S.items.length})</div><div class="pc-list">${S.items.map((q) => `<div class="pc${q.id === S.sel ? " on" : ""}"><button type="button" class="pc-n" data-pick="${q.id}">${esc((q.text != null ? "“" + q.text.replace(/\n/g, " ") + "”" : q.name) || "Piece")}<small>${q.cut ? "Engraved" : "Raised"}</small></button><button type="button" class="pc-x" data-drop="${q.id}" aria-label="Remove ${esc(q.name || "piece")}">✕</button></div>`).join("")}</div>
       ${t ? `<div class="pc-ed">${t.text != null ? `<label class="fld">Text<textarea id="cv-pt" rows="2" style="min-height:0">${esc(t.text)}</textarea></label><label class="fld">Lettering<select id="cv-pf">${Object.entries(FONTS).map(([k, v]) => `<option value="${k}"${k === (t.font || "serif") ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label>` : ""}
         <div class="seg" role="group" aria-label="Raised or engraved"><button type="button" data-cut="0" class="${t.cut ? "" : "on"}" aria-pressed="${!t.cut}">Raised</button><button type="button" data-cut="1" class="${t.cut ? "on" : ""}" aria-pressed="${!!t.cut}">Engraved</button></div>
-        <div class="adj-boxes">${FIELDS.map((f) => { const [lo, hi] = lim(f), v = f[5](t); return `<label class="range"><span>${typeof f[1] === "function" ? f[1](t) : f[1]}</span><output${f[0] === "rot" ? ' data-u="°"' : ""}>${f[7](v)}</output><input type="range" data-pf="${f[0]}" min="${lo}" max="${hi}" step="${f[4]}" value="${v}"></label>`; }).join("")}</div>
-        <div class="chips"><button type="button" class="chip" data-do="copy">Duplicate</button><button type="button" class="chip" data-do="flip">Mirror</button><button type="button" class="chip" data-do="front">Bring to front</button><button type="button" class="chip" data-do="back">Send to back</button><button type="button" class="chip" data-do="mid">Center</button></div></div>` : ""}`;
-    Site.numberBoxes(b); const n = $("cv-mv"); if (n) n.hidden = !S.items.length;
+        ${boxes(["size", "hi"])}
+        <div class="chips"><button type="button" class="chip" data-do="copy">Copy</button><button type="button" class="chip" data-do="mid">Center</button></div>
+        ${Site.more("cv-pc", "More", `${boxes(["rot", "x", "y"])}<div class="chips"><button type="button" class="chip" data-do="flip">Mirror</button><button type="button" class="chip" data-do="front">Bring to front</button><button type="button" class="chip" data-do="back">Send to back</button></div>`)}</div>` : ""}`;
+    Site.numberBoxes(b);
   }
   function wireItems() {
     const b = $("cv-items"), show = (t) => { S.sel = t ? t.id : 0; paintItems(); if (S.view !== "arrange") setView("arrange"); else paintArrange(); S.stale = true; updateSummary(); };
@@ -681,8 +683,7 @@
     $("cv-sh-b").addEventListener("click", async (e) => { const b = e.currentTarget, box = $("cv-sh"); if (!box.hidden) { box.hidden = true; b.setAttribute("aria-expanded", "false"); return; } b.disabled = true; note("Loading shapes…"); try { await loadScript("shapes.js"); await window.CarveShapes.ready(); note(""); box.hidden = false; b.setAttribute("aria-expanded", "true"); gallery(); } catch (err) { note("The shapes couldn't load. Please try again.", true); } finally { b.disabled = false; } });
     $("cv-sh").addEventListener("click", async (e) => { const t = e.target.closest("[data-sc]"), n = e.target.closest("[data-sn]"); if (t) { cat = +t.dataset.sc; gallery(); return; } if (!n) return; const g = window.CarveShapes.get(n.dataset.sn); if (!g) return; await ready(); const k = S.items.length; show(addPiece({ g, name: n.dataset.sn, h: S.items.length ? 0.45 : 0.7, x: k ? 0.5 + 0.06 * ((k % 5) - 2) : 0.5, own: true })); });
     const addPicture = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = async () => { const f = i.files[0]; if (!f) return; note(""); try { await ready(); const im = await Site.shrinkImage(f, 900, 0.9), g = pictureShape(im.canvas); if (!g) throw new Error("We couldn't find a shape in that picture."); show(addPiece({ g, name: f.name.replace(/\.[^.]+$/, ""), h: 0.45, hi: 0.85, own: true })); } catch (err) { note(err.message, true); } }; i.click(); };
-    $("cv-addt-b").addEventListener("click", addText); $("cv-addt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addText(); } }); $("cv-addp-b").addEventListener("click", addPicture); $("cv-mv").addEventListener("click", () => { setView("arrange"); $("cv-view").scrollIntoView({ block: "nearest" }); });
-    el.querySelectorAll("[data-addcut]").forEach((q) => q.addEventListener("click", () => { S.addEngraved = q.dataset.addcut === "1"; el.querySelectorAll("[data-addcut]").forEach((z) => { z.classList.toggle("on", z === q); z.setAttribute("aria-pressed", z === q); }); }));
+    $("cv-addt-b").addEventListener("click", addText); $("cv-addt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addText(); } }); $("cv-addp-b").addEventListener("click", addPicture);
     el.querySelectorAll("[data-vmode]").forEach((q) => q.addEventListener("click", () => setView(q.dataset.vmode)));
   }
   const pieceList = () => S.items.map((t, n) => `${n + 1}. ${t.text != null ? `Text "${t.text.replace(/\n/g, " / ")}" (${(FONTS[t.font] || FONTS.serif)[0]})` : t.name}, ${t.cut ? "engraved" : "raised"} ${pct(Math.min(1, t.hi))}, ${inch(t.h * Math.min(S.W, S.H) * Math.max(1, t.g.n / t.g.m))} long, centre ${inch(t.x * S.W)} from left and ${inch(t.y * S.H)} from bottom${t.rot ? `, turned ${Math.round(t.rot * 180 / Math.PI)}°` : ""}${t.flip ? ", mirrored" : ""}`).join(" | ");
@@ -865,10 +866,12 @@
   function renderFrame() {
     const b = $("cv-frame"); if (!b) return;
     renderFrame.thumbs ||= Object.fromEntries(Object.keys(FRAMES).map((k) => [k, frameThumb(k)]));
+    const slid = (b.querySelector(".frame-grid") || {}).scrollLeft;
     b.innerHTML = `<div class="frame-grid">${Object.entries(FRAMES).map(([k, v]) => `<button type="button" class="frame-opt${k === S.frame.k ? " on" : ""}" data-frame="${k}"><img src="${renderFrame.thumbs[k]}" alt="">${esc(v.label)}</button>`).join("")}</div>
       ${S.frame.k === "none" ? "" : `<div class="adj-boxes" style="margin-top:14px"><label class="range"><span>Frame width</span><output>${inch(S.frame.w)}</output><input type="range" data-fr="w" min="0.4" max="4" step="0.05" value="${S.frame.w}"></label>
       <label class="range"><span>Frame height above the picture</span><output>${inch(S.frame.h)}</output><input type="range" data-fr="h" min="0" max="0.75" step="0.05" value="${S.frame.h}"></label></div>
       <p class="adj-hint" style="margin:10px 0 0">The frame is carved from the same board and goes around your picture. Finished size: <b id="cv-full">${fullSize()}</b></p>`}`;
+    { const g = b.querySelector(".frame-grid"), on = g.querySelector(".on"); g.scrollLeft = slid !== undefined ? slid : on ? on.offsetLeft - g.offsetLeft - 90 : 0; }      // keep the row where it was
     Site.numberBoxes(b);
     b.querySelectorAll("[data-frame]").forEach((q) => q.addEventListener("click", () => {
       const was = S.frame.k; S.frame.k = q.dataset.frame;
@@ -1029,7 +1032,7 @@
 
   /* ---------- thumbnails ---------- */
   function drawMinis() {
-    const m = $("cv-minis"); if (!m) return;
+    const m = $("cv-minis"); if (!m) return; if (S.from === "shapes") { m.hidden = true; return; }
     m.hidden = !S.Z;
     if (!S.Z) return;
     const PC = S.pic, tw = 320, th = Math.max(1, Math.round(tw * PC.H / PC.W));
@@ -1216,6 +1219,7 @@
     }));
   }
 
+  const woodChips = (a, z) => `<div class="chips">${Object.entries(WOODS).slice(a, z).map(([k, v]) => chip("wood", k, v.label, k === S.wood, `<span class="swatch" style="background:${v.color}"></span>`)).join("")}</div>`;
   function render() {
     el.innerHTML = `<div class="carve">
       <div class="carve-stage">
@@ -1239,15 +1243,16 @@
           <div id="cv-by-photo">
           <div class="drop" id="cv-drop" role="button" tabindex="0"><b>Choose a picture</b> or drag it here<small>Clear, well-lit photos work best. Faces and pets: close-ups.</small></div>
           <div class="status" id="cv-file" style="margin-top:8px"></div></div>
+          <p class="adj-hint" style="margin:8px 0 0">Your picture goes to a free AI service (Hugging Face) to turn it into 3D. To keep it on your device, change “3D shape from” in More options first.</p>
           <button type="button" class="chip" id="cv-blank" style="margin-top:10px">Or start with a blank board</button>
         </div>
         <div>
           <h3><i>2</i>Add &amp; arrange</h3>
           <div class="add-row"><label class="fld">Text<input id="cv-addt" maxlength="80" placeholder="A name, date or saying"></label><button type="button" class="btn small" id="cv-addt-b">Add text</button></div>
-          <div class="seg" role="group" aria-label="New text raised or engraved" style="margin:8px 0 14px"><button type="button" data-addcut="0" class="${S.addEngraved ? "" : "on"}" aria-pressed="${!S.addEngraved}">Raised text</button><button type="button" data-addcut="1" class="${S.addEngraved ? "on" : ""}" aria-pressed="${S.addEngraved}">Engraved text</button></div>
+          <div style="height:10px"></div>
           <button type="button" class="chip" id="cv-sh-b" aria-expanded="false">+ Add a shape, person or animal</button>
           <div id="cv-sh" hidden><div class="chips sh-tabs"></div><div class="sh-grid"></div></div>
-          <div class="chips" style="margin-top:8px"><button type="button" class="chip" id="cv-addp-b">+ Add a picture or logo</button><button type="button" class="chip" id="cv-mv" hidden>Move things around</button></div>
+          <div class="chips" style="margin-top:8px"><button type="button" class="chip" id="cv-addp-b">+ Add a picture or logo</button></div>
           <p class="form-note muted" id="cv-add-note" style="font-size:13px;margin:10px 0 0" hidden></p>
           <div id="cv-items"></div>
         </div>
@@ -1265,24 +1270,24 @@
           <div class="chips" style="margin-top:12px">${Object.entries(SHAPES).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
         </div>
         <div>
-          <h3><i>4</i>Frame</h3>
+          <h3><i>4</i>Wood</h3>
+          ${woodChips(0, 6)}
+          <div style="height:10px"></div>
+          ${Site.more("cv-wood", "More woods and stains", woodChips(6), Object.keys(WOODS).indexOf(S.wood) > 5)}
+        </div>
+        <div>
+          <h3><i>5</i>Frame</h3>
           <div id="cv-frame"></div>
         </div>
-        <div>
-          <h3><i>5</i>Wood</h3>
-          <div class="chips">${Object.entries(WOODS).map(([k, v]) => chip("wood", k, v.label, k === S.wood, `<span class="swatch" style="background:${v.color}"></span>`)).join("")}</div>
-        </div>
-        <div>
-          <h3><i>6</i>Depth &amp; relief</h3>
+        ${Site.more("cv", "More options", `
           <div class="adj-group" id="cv-srcs">
             <div class="adj-label">3D shape from</div>
             <div class="chips">${chip("src", "hd", "HD AI (best detail)", S.adj.src === "hd")}${chip("src", "ai", "AI on this device", S.adj.src === "ai")}${chip("src", "photo", "Photo light & dark", S.adj.src === "photo")}</div>
-            <small class="adj-hint">HD AI sends your photo to a free AI service (Hugging Face) to read its depth. It can take up to a minute when it's busy.</small>
+            <small class="adj-hint">HD AI can take up to a minute when it's busy.</small>
           </div>
           <div id="cv-adj"></div>
-          <button type="button" class="btn ghost small" id="cv-reset-adj" style="margin-top:14px">Reset these settings</button>
-        </div>
-        <div class="summary" id="cv-summary"></div>
+          <button type="button" class="btn ghost small" id="cv-reset-adj">Reset these settings</button>`)}
+        ${Site.more("cv-sum", "Check your choices", `<div class="summary" id="cv-summary"></div>`)}
         <div class="status" id="cv-status"></div>
         <div>
           <h3><i>7</i>Send it to us</h3>

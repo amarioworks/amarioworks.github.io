@@ -837,3 +837,20 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 }
 @media (max-width: 960px) and (min-width: 821px) { .topbar-inner .nav a { padding: 8px 5px; font-size: 12px; } .topbar-inner .nav .nav-cta { padding: 8px 11px; } }
 @media (max-width: 1260px) and (min-width: 1181px) { .topbar-inner .nav { gap: 0; } .topbar-inner .nav a { padding: 8px 10px; font-size: 13px; } }
+
+/* ---------- fold-outs for the settings most people never touch ---------- */
+.more { border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+.more > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 16px; font: 600 13px var(--sans); color: var(--ink); }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after { content: ""; width: 8px; height: 8px; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; flex: none; }
+.more[open] > summary::after { transform: rotate(225deg) translate(-2px, -2px); }
+.more-in { padding: 4px 16px 16px; display: grid; gap: 14px; }
+.more-in > .adj-label, .more-in > .fld { margin: 0 !important; }
+.more .summary { background: none; border: 0; padding: 0; }
+.more .more { background: var(--card); }
+.item-card .more, .pc-ed .more { background: var(--card); }
+.woods { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.panel .frame-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 84px; overflow-x: auto; padding: 2px 2px 8px; }
+.panel > *, #dz-controls > *, #sl-controls > *, .more-in > *, #cv-frame { min-width: 0; }
+#dz-controls, #sl-controls, .more-in { grid-template-columns: minmax(0, 1fr); }
+.panel > .status:empty { display: none; }

@@ -770,6 +770,10 @@
   Site.stageColor = () => getComputedStyle(document.documentElement).getPropertyValue("--stage-2").trim() || "#e4dfd7";
   // Number boxes: every slider in the designers is shown as a box to type in, with its unit. The slider stays in the page,
   // hidden, and does the work, so whatever listens to it keeps listening.
+  // settings most people never touch sit in a fold-out that remembers whether it was open
+  const unfolded = new Set();
+  Site.more = (key, label, html, open) => `<details class="more" data-more="${key}"${open || unfolded.has(key) ? " open" : ""}><summary>${label}</summary><div class="more-in">${html}</div></details>`;
+  document.addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.more; if (k && e.target.isConnected) unfolded[e.target.open ? "add" : "delete"](k); }, true);
   Site.numberBoxes = (root) => {
     for (const r of (root || document).querySelectorAll('.range input[type="range"]:not([data-boxed])')) {
       r.dataset.boxed = "1";

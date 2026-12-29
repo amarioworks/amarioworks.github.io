@@ -772,104 +772,84 @@
       ? [["Size", `${inch(S.W)} × ${inch(S.H)}`], ["Board thickness", inch(S.T)], ["Wood", WOODS[S.wood].label], ["Letters", `${S.style === "engrave" ? "Engraved" : "Raised"}, ${inch(S.depth)} deep`], ["Paint", PAINTS[S.paint].label]]
       : [["Size", `${inch(S.W)} × ${inch(S.H)} × ${inch(S.T)}`], ["Pattern", PATTERNS[S.pattern]], ["Juice groove", S.groove ? "Yes" : "No"], ["Engraving", S.items.length ? `${S.items.filter((i) => i.type === "text").length} text, ${S.items.filter((i) => i.type === "img").length} picture` : "None"]];
     s.innerHTML = rows.map(([a, b]) => `<div><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join("");
-    const jn = $("dz-join"); if (jn) { jn.classList.toggle("ok", S._parts === 1); jn.textContent = S._parts === 1 ? "✓ Everything is joined into 1 solid piece." : `${piecesText()}. ${S._parts ? "Overlap them to join them. In Arrange, loose pieces are outlined in red." : ""}`; }
+    const jn = $("dz-join"); if (jn) { jn.classList.toggle("ok", S._parts === 1 || !S.join); jn.textContent = S._parts === 1 ? "✓ One solid piece" : `${piecesText()}${S._parts && S.join ? ". Red pieces are loose: tap Arrange and drag them closer." : ""}`; }
   }
   const selText = () => { const t = S.items[S.sel]; return t && t.type === "text" ? t : S.items.find((i) => i.type === "text"); };
-  const addRow = () => `<div class="chips" style="margin-top:12px"><button type="button" class="btn ghost small" id="dz-add-text">+ Add text</button><button type="button" class="btn ghost small" id="dz-add-shape" aria-expanded="false">+ Add a shape</button><button type="button" class="btn ghost small" id="dz-add-pic">+ Add a picture</button>${S.kind === "sign" ? `<button type="button" class="btn small" id="dz-add-sign">Import a sign from a photo</button>` : ""}</div><div id="dz-shapes" hidden></div>`;
+  const addRow = () => `<div class="chips" style="margin-top:12px"><button type="button" class="btn ghost small" id="dz-add-text">+ Add text</button><button type="button" class="btn ghost small" id="dz-add-shape" aria-expanded="false">+ Add a shape</button><button type="button" class="btn ghost small" id="${S.kind === "sign" ? "dz-add-sign" : "dz-add-pic"}">+ ${S.kind === "sign" ? "Import from a photo" : "Add a picture"}</button></div><div id="dz-shapes" hidden></div>`;
   const signItems = () => `<div id="dz-items" style="display:grid;gap:10px">${S.items.map((it, n) => it.type === "text"
     ? `<div class="item-row item-text" data-i="${n}"><input class="dz-in" data-f="text" value="${esc(it.text)}" maxlength="60" placeholder="Type your text" aria-label="Text">${S.items.length > 1 ? `<button type="button" class="item-del" data-del="${n}" aria-label="Remove this text">×</button>` : ""}</div>` : itemCard(it, n)).join("")}</div>${addRow()}
-        <p class="adj-hint" style="margin:10px 0 0">Switch the preview to <b>Arrange</b> to drag anything into place. Pull its corner square to resize it.</p>`;
-  const lettering = () => { const t = selText(), many = S.items.filter((i) => i.type === "text").length > 1; return t ? `<p class="adj-hint" id="dz-font-for" style="margin:0 0 10px"${many ? "" : " hidden"}>For “<span>${esc(t.text || "your text")}</span>”. Tap another text box to change that one.</p>
+        <p class="adj-hint" style="margin:10px 0 0">Tap <b>Arrange</b> on the preview to move or resize things.</p>`;
+  const lettering = () => { const t = selText(), many = S.items.filter((i) => i.type === "text").length > 1; return t ? `<p class="adj-hint" id="dz-font-for" style="margin:0 0 10px"${many ? "" : " hidden"}>For “<span>${esc(t.text || "your text")}</span>”. </p>
         <div class="chips">${Object.entries(FONTS).filter(([k, v]) => !v.more || S._more || k === t.font || (t.alts || []).includes(k)).map(([k, v]) => chip("font", k, v.label, k === t.font, "", `font-family:${v.css.replace(/"/g, "'")};font-weight:${v.w};font-size:${k === "script" || v.more ? 20 : 15}px`)).join("")}${S._more ? "" : `<button type="button" class="chip" id="dz-more-fonts">More lettering…</button>`}</div>` : `<p class="adj-hint" style="margin:0">Add some text to pick its lettering.</p>`; };
-  function panelCut(kindRow, swp) {
+  const sizeRow = (a, b2, lo, hi) => `<div class="row2"><label class="fld">${a} (inches)<input id="dz-w" type="number" min="${lo[0]}" max="${hi[0]}" step="0.5" value="${S.W}"></label><label class="fld">${b2} (inches)<input id="dz-h" type="number" min="${lo[1]}" max="${hi[1]}" step="0.5" value="${S.H}"></label></div>`;
+  const thickRow = (label, list) => `<div class="adj-label">${label}</div><div class="chips">${list.map((t) => chip("T", String(t), inch(t), t === S.T)).join("")}</div>`;
+  const gap = (t) => `<div class="adj-label" style="margin:14px 0 8px">${t}</div>`;
+  const mountRow = () => `<div class="adj-label">Where will it go?</div><div class="chips">${chip("mount", "Indoors", "Indoors", S.mount === "Indoors")}${chip("mount", "Outdoors", "Outdoors", S.mount === "Outdoors")}</div>`;
+  const woodRow = () => `<div class="chips">${SIGN_WOODS.map((w) => chip("wood", w, WOODS[w].label, w === S.wood, sw(w))).join("")}</div>`;
+  const paintRow = (bare) => `<div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, k === "none" ? bare : v.label, k === S.paint, v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "")).join("")}</div>`;
+  function panelCut(kindRow) {
     return `
-      <div><h3><i>1</i>Text &amp; elements</h3>${kindRow}
-        <p class="adj-hint" style="margin:0 0 12px">No board behind it: the letters themselves are the sign. Wherever words or letters overlap, they become one solid piece.</p>
+      <div><h3><i>1</i>Your sign</h3>${kindRow}
         ${signItems()}
+        ${gap("Lettering")}${lettering()}
+        ${gap("Letters")}<div class="chips">${chip("join", "0", "Separate", !S.join)}${chip("join", "1", "Joined into one piece", S.join)}</div>
+        <p class="join-note" id="dz-join" style="margin-top:10px"></p>
       </div>
-      <div><h3><i>2</i>Lettering</h3>
-        ${lettering()}
+      <div><h3><i>2</i>Size</h3>
+        ${sizeRow("Width", "Height", [4, 3], [96, 48])}
+        ${gap("Base")}<div class="chips">${chip("stand", "none", "None", S.stand === "none")}${chip("stand", "bar", "Line along the bottom", S.stand === "bar")}${chip("stand", "foot", "Line + wide foot", S.stand === "foot")}</div>
       </div>
-      <div><h3><i>3</i>Join the letters</h3>
-        <div class="chips" style="margin-bottom:12px">${chip("join", "0", "Separate letters", !S.join)}${chip("join", "1", "Join into one piece", S.join)}</div>
-        <p class="join-note" id="dz-join"></p>
+      <div><h3><i>3</i>Wood &amp; paint</h3>
+        ${woodRow()}
+        ${gap("Paint")}${paintRow("Bare wood")}
+      </div>
+      ${Site.more("dz", "More options", `${thickRow("Thickness", [0.25, 0.5, 0.75, 1, 1.5])}
         <label class="range"><span>Letter spacing</span><output id="dz-sp-o">${Math.round((S.spacing || 0) * 100)}%</output><input type="range" id="dz-sp" min="-0.3" max="0.3" step="0.01" value="${S.spacing || 0}"></label>
-        <label class="range" style="margin-top:14px"><span>Thicken letters</span><output id="dz-th-o">${Math.round((S.thick || 0) * 100)}%</output><input type="range" id="dz-th" min="0" max="1" step="0.05" value="${S.thick || 0}"></label>
-        <p class="adj-hint" style="margin:10px 0 0">${S.join ? "Letters slide together until they touch, and small gaps (like the dot on an i) get a short neck of wood. Lines dragged far apart stay separate." : "Or do it by hand: lower the letter spacing until letters touch (try −10), then switch the preview to <b>Arrange</b> and drag each line on top of the next."}</p>
-      </div>
-      <div><h3><i>4</i>Stand on a table</h3>
-        <div class="chips">${chip("stand", "none", "No base", S.stand === "none")}${chip("stand", "bar", "Line along the bottom", S.stand === "bar")}${chip("stand", "foot", "Line + wide foot", S.stand === "foot")}</div>
-        ${S.stand === "none" ? `<p class="adj-hint" style="margin:10px 0 0">For hanging or mounting on a wall. Add a line along the bottom to make it stand on a table or shelf.</p>` : `
-        <label class="range" style="margin-top:14px"><span>Line height</span><output id="dz-bh-o">${inch(S.barH)}</output><input type="range" id="dz-bh" min="0.25" max="2" step="0.05" value="${S.barH}"></label>
-        ${S.stand === "foot" ? `<label class="range" style="margin-top:14px"><span>Foot depth, front to back</span><output id="dz-fd-o">${inch(S.footD)}</output><input type="range" id="dz-fd" min="1.5" max="6" step="0.25" value="${S.footD}"></label>` : ""}
-        <p class="adj-hint" style="margin:10px 0 0">${S.stand === "foot" ? "The letters fit into a separate, deeper foot, so tall or thin signs won't tip." : `The letters and the line are cut as one piece, as deep as the wood is thick (${inch(S.T)}). For tall signs, use thicker wood or the wide foot.`} Tails on letters like g and y are trimmed level with the bottom.</p>`}
-      </div>
-      <div><h3><i>5</i>Size</h3>
-        <div class="row2"><label class="fld">Fits within, width (inches)<input id="dz-w" type="number" min="4" max="96" step="0.5" value="${S.W}"></label><label class="fld">Height (inches)<input id="dz-h" type="number" min="3" max="48" step="0.5" value="${S.H}"></label></div>
-        <div class="adj-label" style="margin:14px 0 8px">Thickness</div>
-        <div class="chips">${[0.25, 0.5, 0.75, 1, 1.5].map((t) => chip("T", String(t), inch(t), t === S.T)).join("")}</div>
-      </div>
-      <div><h3><i>6</i>Wood &amp; finish</h3>
-        <div class="chips">${SIGN_WOODS.map((w) => chip("wood", w, WOODS[w].label, w === S.wood, sw(w))).join("")}</div>
-        <div class="adj-label" style="margin:14px 0 8px">Paint</div>
-        <div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, k === "none" ? "Bare wood" : v.label, k === S.paint, swp(v))).join("")}</div>
-        <div class="chips" style="margin-top:10px">${chip("mount", "Indoors", "Indoors", S.mount === "Indoors")}${chip("mount", "Outdoors", "Outdoors (weatherproof finish)", S.mount === "Outdoors")}</div>
-      </div>`;
+        <label class="range"><span>Thicken letters</span><output id="dz-th-o">${Math.round((S.thick || 0) * 100)}%</output><input type="range" id="dz-th" min="0" max="1" step="0.05" value="${S.thick || 0}"></label>
+        ${S.stand === "none" ? "" : `<label class="range"><span>Bottom line height</span><output id="dz-bh-o">${inch(S.barH)}</output><input type="range" id="dz-bh" min="0.25" max="2" step="0.05" value="${S.barH}"></label>`}
+        ${S.stand === "foot" ? `<label class="range"><span>Foot depth, front to back</span><output id="dz-fd-o">${inch(S.footD)}</output><input type="range" id="dz-fd" min="1.5" max="6" step="0.25" value="${S.footD}"></label>` : ""}
+        ${mountRow()}`)}`;
   }
   function panelSign() {
     const kindRow = `<div class="chips" style="margin-bottom:14px">${chip("cut", "0", "On a board", !S.cut)}${chip("cut", "1", "Just the letters", S.cut)}</div>`;
-    const swp = (v) => v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "";
-    if (S.cut) return panelCut(kindRow, swp);
+    if (S.cut) return panelCut(kindRow);
     return `
-      <div><h3><i>1</i>Text &amp; elements</h3>${kindRow}
+      <div><h3><i>1</i>Your sign</h3>${kindRow}
         ${signItems()}
+        ${gap("Lettering")}${lettering()}
       </div>
-      <div><h3><i>2</i>Lettering</h3>
-        ${lettering()}
-      </div>
-      <div><h3><i>3</i>Size &amp; shape</h3>
-        <div class="row2"><label class="fld">Width (inches)<input id="dz-w" type="number" min="4" max="96" step="0.5" value="${S.W}"></label><label class="fld">Height (inches)<input id="dz-h" type="number" min="3" max="48" step="0.5" value="${S.H}"></label></div>
+      <div><h3><i>2</i>Size &amp; shape</h3>
+        ${sizeRow("Width", "Height", [4, 3], [96, 48])}
         <div class="chips" style="margin-top:12px">${Object.entries(SHAPE_NAMES.sign).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
-        <div class="adj-label" style="margin:14px 0 8px">Board thickness</div>
-        <div class="chips">${[0.5, 0.75, 1, 1.25, 1.5].map((t) => chip("T", String(t), inch(t), t === S.T)).join("")}</div>
       </div>
-      <div><h3><i>4</i>Carving style</h3>
-        <div class="chips">${chip("style", "engrave", "Engraved letters", S.style === "engrave")}${chip("style", "raised", "Raised letters", S.style === "raised")}</div>
-        <div class="chips" style="margin-top:10px">${chip("border", "1", "With border", S.border)}${chip("border", "0", "No border", !S.border)}</div>
-        <div class="adj-label" style="margin:14px 0 8px">Paint ${S.style === "engrave" ? "inside the letters" : "on the background"}</div>
-        <div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, v.label, k === S.paint, v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "")).join("")}</div>
-        <label class="range" style="margin-top:14px"><span>Carving depth</span><output id="dz-depth-o">${inch(S.depth)}</output><input type="range" id="dz-depth" min="0.05" max="${Math.min(0.5, S.T - 0.125)}" step="0.01" value="${S.depth}"></label>
+      <div><h3><i>3</i>Wood &amp; paint</h3>
+        ${woodRow()}
+        ${gap("Letters")}<div class="chips">${chip("style", "engrave", "Engraved", S.style === "engrave")}${chip("style", "raised", "Raised", S.style === "raised")}</div>
+        ${gap(S.style === "engrave" ? "Paint inside the letters" : "Paint on the background")}${paintRow("No paint")}
       </div>
-      <div><h3><i>5</i>Wood &amp; finish</h3>
-        <div class="chips">${SIGN_WOODS.map((w) => chip("wood", w, WOODS[w].label, w === S.wood, sw(w))).join("")}</div>
-        <div class="chips" style="margin-top:10px">${chip("mount", "Indoors", "Indoors", S.mount === "Indoors")}${chip("mount", "Outdoors", "Outdoors (weatherproof finish)", S.mount === "Outdoors")}</div>
-      </div>`;
+      ${Site.more("dz", "More options", `${thickRow("Board thickness", [0.5, 0.75, 1, 1.25, 1.5])}
+        <div class="adj-label">Border</div><div class="chips">${chip("border", "1", "With border", S.border)}${chip("border", "0", "No border", !S.border)}</div>
+        <label class="range"><span>Carving depth</span><output id="dz-depth-o">${inch(S.depth)}</output><input type="range" id="dz-depth" min="0.05" max="${Math.min(0.5, S.T - 0.125)}" step="0.01" value="${S.depth}"></label>
+        ${mountRow()}`)}`;
   }
   function panelBoard() {
-    const pal = (g, cur) => `<div class="chips">${BOARD_WOODS.map((w) => chip(g, w, WOODS[w].label, w === cur, sw(w))).join("")}</div>`;
+    const pal = (g, label, cur) => `<label class="fld">${label}<select data-wood="${g}">${BOARD_WOODS.map((w) => `<option value="${w}"${w === cur ? " selected" : ""}>${WOODS[w].label}</option>`).join("")}</select></label>`;
     return `
-      <div><h3><i>1</i>Size</h3>
-        <div class="row2"><label class="fld">Length (inches)<input id="dz-w" type="number" min="6" max="36" step="0.5" value="${S.W}"></label><label class="fld">Width (inches)<input id="dz-h" type="number" min="5" max="24" step="0.5" value="${S.H}"></label></div>
-        <div class="adj-label" style="margin:14px 0 8px">Thickness</div>
-        <div class="chips">${[0.75, 1, 1.25, 1.5, 2].map((t) => chip("T", String(t), inch(t), t === S.T)).join("")}</div>
+      <div><h3><i>1</i>Size &amp; shape</h3>
+        ${sizeRow("Length", "Width", [6, 5], [36, 24])}
+        <div class="chips" style="margin-top:12px">${Object.entries(SHAPE_NAMES.board).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
       </div>
-      <div><h3><i>2</i>Shape</h3>
-        <div class="chips">${Object.entries(SHAPE_NAMES.board).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
+      <div><h3><i>2</i>Pattern &amp; woods</h3>
+        <div class="chips" style="margin-bottom:14px">${Object.entries(PATTERNS).map(([k, v]) => chip("pattern", k, v, k === S.pattern)).join("")}</div>
+        <div class="woods">${pal("wood", S.pattern === "solid" ? "Wood" : "Main wood", S.wood)}${S.pattern !== "solid" ? pal("wood2", "Second wood", S.wood2) : ""}${S.pattern === "stripes" ? pal("wood3", "Third wood", S.wood3) : ""}</div>
       </div>
-      <div><h3><i>3</i>Pattern &amp; woods</h3>
-        <div class="chips">${Object.entries(PATTERNS).map(([k, v]) => chip("pattern", k, v, k === S.pattern)).join("")}</div>
-        <div class="adj-label" style="margin:14px 0 8px">${S.pattern === "solid" ? "Wood" : "Main wood"}</div>${pal("wood", S.wood)}
-        ${S.pattern !== "solid" ? `<div class="adj-label" style="margin:14px 0 8px">Second wood</div>${pal("wood2", S.wood2)}` : ""}
-        ${S.pattern === "stripes" ? `<div class="adj-label" style="margin:14px 0 8px">Third wood</div>${pal("wood3", S.wood3)}` : ""}
-      </div>
-      <div><h3><i>4</i>Juice groove</h3>
-        <div class="chips">${chip("groove", "1", "Yes, add a groove", S.groove)}${chip("groove", "0", "No groove", !S.groove)}</div>
-      </div>
-      <div><h3><i>5</i>Engraving: text &amp; pictures</h3>
-        <div id="dz-items" style="display:grid;gap:12px">${S.items.map(itemCard).join("") || `<p class="adj-hint" style="margin:0">Add names, dates, a message, a shape or a picture to engrave. Pictures are traced into a clean line drawing.</p>`}</div>
+      <div><h3><i>3</i>Engraving (optional)</h3>
+        <div id="dz-items" style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
         ${addRow()}
-        <p class="adj-hint" style="margin:10px 0 0">Switch the preview to <b>Arrange</b> to drag anything into place, and drag its corner square to resize it.</p>
-      </div>`;
+        ${S.items.length ? `<p class="adj-hint" style="margin:10px 0 0">Tap <b>Arrange</b> on the preview to move or resize things.</p>` : ""}
+      </div>
+      ${Site.more("dz", "More options", `${thickRow("Thickness", [0.75, 1, 1.25, 1.5, 2])}
+        <div class="adj-label">Juice groove</div><div class="chips">${chip("groove", "1", "Yes", S.groove)}${chip("groove", "0", "No", !S.groove)}</div>`)}`;
   }
   function itemCard(it, n) {
     const fonts = Object.entries(FONTS).map(([k, v]) => `<option value="${k}"${k === it.font ? " selected" : ""}>${v.label}</option>`).join("");
@@ -881,9 +861,7 @@
       </div>`;
     return `<div class="item-card" data-i="${n}">
         <div class="item-row"><span class="item-pic"><img src="${it.thumb}" alt=""></span><span class="item-name">${esc(it.name)}</span><button type="button" class="item-del" data-del="${n}" aria-label="Remove">×</button></div>
-        ${S.kind === "sign" ? "" : `<label class="range"><span>Width</span><output data-o="size">${inch(it.size)}</output><input type="range" data-f="size" min="1" max="${S.W}" step="0.1" value="${it.size}"></label>
-        <div class="row2"><label class="range"><span>Stretch wide</span><output data-o="sx">${Math.round((it.sx || 1) * 100)}%</output><input type="range" data-f="sx" min="0.3" max="3" step="0.05" value="${it.sx || 1}"></label>
-        <label class="range"><span>Stretch tall</span><output data-o="sy">${Math.round((it.sy || 1) * 100)}%</output><input type="range" data-f="sy" min="0.3" max="3" step="0.05" value="${it.sy || 1}"></label></div>`}
+        ${S.kind === "sign" ? "" : `<label class="range"><span>Width</span><output data-o="size">${inch(it.size)}</output><input type="range" data-f="size" min="1" max="${S.W}" step="0.1" value="${it.size}"></label>`}
         ${it.imp ? `<div class="chips"><button type="button" class="chip" data-imp="${n}">Edit or change words</button><button type="button" class="chip" data-copy="${n}">Make a copy</button></div>` : it.g ? "" : `<label class="range"><span>Trace detail</span><output data-o="thr">${Math.round(it.thr * 100)}%</output><input type="range" data-f="thr" min="0.1" max="0.9" step="0.01" value="${it.thr}"></label>
         <div class="chips">${`<button type="button" class="chip${it.inv ? "" : " on"}" data-iinv="${n}" data-v="0">Engrave dark parts</button><button type="button" class="chip${it.inv ? " on" : ""}" data-iinv="${n}" data-v="1">Engrave light parts</button>`}</div>`}
       </div>`;
@@ -954,10 +932,10 @@
       </div>
       <div class="panel">
         <div id="dz-controls" style="display:grid;gap:22px">${isSign ? panelSign() : panelBoard()}</div>
-        <div class="summary" id="dz-summary"></div>
+        ${Site.more("dz-sum", "Check your choices", `<div class="summary" id="dz-summary"></div>`)}
         <div class="status" id="dz-status"></div>
         <div>
-          <h3><i id="dz-sendn">${isSign && S.cut ? 7 : 6}</i>Send it to us</h3>
+          <h3><i id="dz-sendn">4</i>Send it to us</h3>
           <div style="display:grid;gap:12px">
             <div class="row2"><label class="fld">Name *<input id="dz-name" autocomplete="name" value="${esc(f.name)}"></label><label class="fld">Phone<input id="dz-phone" type="tel" autocomplete="tel" value="${esc(f.phone)}"></label></div>
             <div class="row2"><label class="fld">Email *<input id="dz-email" type="email" autocomplete="email" value="${esc(f.email)}"></label><label class="fld">How many?<input id="dz-qty" type="number" min="1" step="1" value="${esc(f.qty)}"></label></div>
@@ -976,7 +954,7 @@
     const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; if (S.kind === "sign") { const q = v / S[key]; for (const it of S.items) it[key === "W" ? "x" : "y"] *= q; if (q < 1) for (const it of S.items) it.size *= q; } S[key] = v; rebuild(false); }); };
     if (S.kind === "sign") { num("dz-w", "W", 4, 96); num("dz-h", "H", 3, 48); } else { num("dz-w", "W", 6, 36); num("dz-h", "H", 5, 24); }
     const d = $("dz-depth"); if (d) d.addEventListener("input", () => { S.depth = parseFloat(d.value); $("dz-depth-o").textContent = inch(S.depth); later(); });
-    const sn = $("dz-sendn"); if (sn && S.kind === "sign") sn.textContent = S.cut ? 7 : 6;
+    c.querySelectorAll("[data-wood]").forEach((q) => q.addEventListener("change", () => { S[q.dataset.wood] = q.value; rebuild(true); }));
     for (const [id, key] of [["dz-bh", "barH"], ["dz-fd", "footD"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = inch(S[key]); later(60); }); }
     for (const [id, key] of [["dz-sp", "spacing"], ["dz-th", "thick"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = Math.round(S[key] * 100) + "%"; later(60); }); }
     if (S._hit) summary();

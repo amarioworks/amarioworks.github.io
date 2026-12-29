@@ -450,20 +450,21 @@
     return `<div class="item-card" data-card="i${i}">${cardHead("i" + i, it.name || ITEMS[it.type].label + (it.type === "tv" && it.size ? ` ${it.size}″` : ""), `${inch(it.w)} × ${inch(it.h)}`)}<div class="sl-body"${S.open === "i" + i ? "" : " hidden"}>
       ${it.type === "tv" ? `<label class="fld">TV size<select data-tv="${i}">${TVS.map((d) => `<option value="${d}"${d === it.size ? " selected" : ""}>${d} inch</option>`).join("")}<option value=""${it.size ? "" : " selected"}>My own measurements</option></select></label>` : ""}
       ${it.type === "other" ? `<label class="fld">What is it?<input data-i="${i}" data-name value="${esc(it.name)}" placeholder="Art, thermostat, speaker…"></label>` : ""}
-      <div class="sl-two">${box("w", "Width (in)", S.W)}${box("h", "Height (in)", S.H)}${box("x", "From left edge", S.W)}${box("y", "From floor", S.H)}</div>
-      <div class="chips">${chip("mode" + i, "cut", "Slats stop around it", it.mode === "cut")}${chip("mode" + i, "flat", "Slats run behind it", it.mode === "flat")}<button type="button" class="chip" data-mid="${i}">Center it</button></div></div></div>`;
+      ${it.type === "tv" && it.size ? "" : `<div class="sl-two">${box("w", "Width (in)", S.W)}${box("h", "Height (in)", S.H)}</div>`}
+      <div class="chips">${chip("mode" + i, "cut", "Slats stop around it", it.mode === "cut")}${chip("mode" + i, "flat", "Slats run behind it", it.mode === "flat")}<button type="button" class="chip" data-mid="${i}">Center it</button></div>
+      ${Site.more("sl-pos", "Exact position", `<div class="sl-two">${box("x", "From left edge", S.W)}${box("y", "From floor", S.H)}</div>`)}</div></div>`;
   }
   function modelCard(m, i) {
     const rg = (k, label, lo, hi, step) => range(`data-mi="${i}" data-m="${k}"`, label, m[k], lo, hi, step), t = (k, a, l) => `<button type="button" class="chip" data-turn="${i},${k},${a}">${l}</button>`;
     return `<div class="item-card" data-card="m${i}">${cardHead("m" + i, m.name, `${inch(m.w)} × ${inch(modelH(m))}`)}<div class="sl-body"${S.open === "m" + i ? "" : " hidden"}>
-      <div class="sl-two">${rg("w", "Size, width (in)", 4, Math.round(S.W * 1.5), 0.5)}${rg("depth", "How far it sticks out (in)", 0.5, 24, 0.25)}${rg("x", "Center, from left (in)", 0, S.W, 0.5)}${rg("y", "Center, from floor (in)", 0, S.H, 0.5)}</div>
+      <div class="sl-two">${rg("w", "Size, width (in)", 4, Math.round(S.W * 1.5), 0.5)}${rg("depth", "How far it sticks out (in)", 0.5, 24, 0.25)}</div>
       <div class="fld">Which way it faces</div><div class="chips">${t("yaw", -90, "Turn left")}${t("yaw", 90, "Turn right")}${t("pitch", -90, "Tip back")}${t("pitch", 90, "Tip forward")}${t("roll", 90, "Spin")}</div>
-      <div class="sl-two">${rg("yaw", "Turn (degrees)", -180, 180, 1)}${rg("pitch", "Tip (degrees)", -180, 180, 1)}${rg("roll", "Spin (degrees)", -180, 180, 1)}${rg("sink", "Set back into the wall (%)", 0, 95, 1)}${rg("soft", "Soften (%)", 0, 12, 1).replace('data-u="%"', 'data-u=""')}</div>
+      ${Site.more("sl-mpos", "Exact position and angle", `<div class="sl-two">${rg("x", "Center, from left (in)", 0, S.W, 0.5)}${rg("y", "Center, from floor (in)", 0, S.H, 0.5)}${rg("yaw", "Turn (degrees)", -180, 180, 1)}${rg("pitch", "Tip (degrees)", -180, 180, 1)}${rg("roll", "Spin (degrees)", -180, 180, 1)}${rg("sink", "Set back into the wall (%)", 0, 95, 1)}${rg("soft", "Soften (%)", 0, 12, 1).replace('data-u="%"', 'data-u=""')}</div>`)}
       <div class="chips"><button type="button" class="chip" data-mcenter="${i}">Center it</button><button type="button" class="chip" data-swap="${i}">Use a different model</button></div></div></div>`;
   }
   function modelPanel() {
     const n = S.models.length;
-    return `<p class="tool-note" style="margin:0 0 12px">Have a 3D model? The slats will follow its shape. Add as many as you like, then tap “Move” under the 3D view to drag them into place.</p>
+    return `<p class="tool-note" style="margin:0 0 12px">The slats will follow the shape of a 3D model you add.</p>
       ${n ? `<div style="display:grid;gap:10px;margin-bottom:12px">${S.models.map(modelCard).join("")}</div>` : ""}
       <div class="drop" id="sl-drop" role="button" tabindex="0"><b>${n ? "Add another 3D model" : "Import a 3D model"}</b>: tap to choose, or drag it here<small>STL, OBJ or GLB, up to 80 MB</small></div>
       <div class="chips" style="margin-top:10px"><button type="button" class="chip" data-sample="1">${n ? "+ Add a skull" : "Try it with a skull"}</button>${n > 1 ? `<button type="button" class="chip" data-spread="1">Space shapes evenly</button>` : ""}</div>
@@ -471,22 +472,22 @@
   }
   function panel() {
     const P = PATTERNS[S.pattern], v = S.dir === "v";
+    const main = P.p.slice(0, 1), rest = P.p.slice(1), fine = rest.map((k) => num(k, ...PARAMS[k])).join("") + (S.pattern === "flat" ? "" : num("min", "Shallowest (in)", 0.75, 12, 0.25));
     return `
       <div><h3><i>1</i>Wall size</h3><div class="sl-two">${num("W", "Width (in)", 24, 360, 1)}${num("H", "Height (in)", 24, 144, 1)}</div>
         <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div></div>
-      <div><h3><i>2</i>What's on the wall?</h3><p class="tool-note" style="margin:0 0 12px">Add a TV or anything else the slats need to work around. Tap “Move” under the 3D view to drag it.</p>
+      <div><h3><i>2</i>What's on the wall?</h3>
         <div style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
-        <div class="chips" style="margin-top:12px">${Object.entries(ITEMS).map(([k, t]) => `<button type="button" class="chip" data-add="${k}">+ ${t.label}</button>`).join("")}</div>
-        ${S.items.length ? `<div class="sl-two" style="margin-top:12px">${num("clear", "Gap around items (in)", 0, 12, 0.25)}${num("calm", "Flatten near items (in)", 0, 60, 1)}</div>` : ""}</div>
+        <label class="fld" style="margin-top:12px"><select data-adds aria-label="Add something on the wall"><option value="">+ Add a TV, window, door…</option>${Object.entries(ITEMS).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select></label>
+        ${S.items.length ? `<p class="tool-note" style="margin:10px 0 0">Tap “Move” on the preview to drag it.</p>` : ""}</div>
       <div><h3><i>3</i>Shape</h3><div class="chips">${Object.entries(PATTERNS).map(([k, t]) => chip("pattern", k, t.label, k === S.pattern)).join("")}</div>
-        <div class="sl-shape"><button type="button" class="btn small" data-mode2="top">Edit the waves from the top</button><button type="button" class="btn ghost small" data-mode2="side">Edit from the side</button></div>
-        ${S.pattern === "custom" ? `<div class="chips" style="margin-top:12px"><button type="button" class="chip" data-net="smooth">Smooth it</button><button type="button" class="chip" data-net="flat">Flatten it</button><button type="button" class="chip" data-net="mirror">Mirror left to right</button></div>` : `<p class="tool-note" style="margin:10px 0 0">Pick a shape to start from, then drag it into your own.</p>`}
-        ${P.p.length ? `<div class="sl-two" style="margin-top:14px">${P.p.map((k) => num(k, ...PARAMS[k])).join("")}</div>` : ""}
-        <div class="sl-two" style="margin-top:12px">${S.pattern === "flat" ? "" : num("min", "Shallowest (in)", 0.75, 12, 0.25)}${num("max", S.pattern === "flat" ? "Slat depth (in)" : "Deepest (in)", 0.75, 16, 0.25)}</div></div>
-      <div><h3><i>4</i>3D shape (optional)</h3>${modelPanel()}</div>
-      <div><h3><i>5</i>Slats</h3><div class="sl-two">${num("t", "Slat thickness (in)", 0.5, 3, 0.25)}${num("gap", "Gap between (in)", 0.25, 6, 0.25)}</div></div>
-      <div><h3><i>6</i>Wood or color</h3><div class="chips">${Object.entries(FINISH).map(([k, t]) => chip("finish", k, t.label, k === S.finish, t.color)).join("")}</div>
-        <div class="fld" style="margin:14px 0 8px">Behind the slats</div><div class="chips">${Object.entries(BACK).map(([k, t]) => chip("back", k, t.label, k === S.back)).join("")}</div></div>`;
+        ${S.pattern === "custom" ? `<div class="chips" style="margin-top:12px"><button type="button" class="chip" data-net="smooth">Smooth it</button><button type="button" class="chip" data-net="flat">Flatten it</button><button type="button" class="chip" data-net="mirror">Mirror left to right</button></div>` : ""}
+        <div class="sl-two" style="margin:14px 0 12px">${main.map((k) => num(k, ...PARAMS[k])).join("")}${num("max", S.pattern === "flat" ? "Slat depth (in)" : "Deepest (in)", 0.75, 16, 0.25)}</div>
+        ${fine ? Site.more("sl-fine", "Fine-tune the shape", `<div class="sl-two">${fine}</div>`) : ""}</div>
+      <div><h3><i>4</i>Wood or color</h3><div class="chips">${Object.entries(FINISH).map(([k, t]) => chip("finish", k, t.label, k === S.finish, t.color)).join("")}</div></div>
+      <div style="display:grid;gap:10px">${Site.more("sl-3d", "Use a 3D model", modelPanel(), S.models.length > 0)}
+      ${Site.more("sl", "More options", `<div class="sl-two">${num("t", "Slat thickness (in)", 0.5, 3, 0.25)}${num("gap", "Gap between (in)", 0.25, 6, 0.25)}${S.items.length ? num("clear", "Gap around items (in)", 0, 12, 0.25) + num("calm", "Flatten near items (in)", 0, 60, 1) : ""}</div>
+        <div class="adj-label">Behind the slats</div><div class="chips">${Object.entries(BACK).map(([k, t]) => chip("back", k, t.label, k === S.back)).join("")}</div>`)}</div>`;
   }
   function sync() {   // put the current numbers back into every slider and box
     el.querySelectorAll('#sl-controls input[type="range"]').forEach((i) => { const d = i.dataset, v = d.n ? S[d.n] : d.f ? (S.items[+d.i] || {})[d.f] : d.m ? (S.models[+d.mi] || {})[d.m] : null; if (v != null && Math.abs(+i.value - v) > 1e-6) { i.value = v; i.dispatchEvent(new Event("sync")); } });
@@ -561,8 +562,8 @@
         <div class="sl-plan" id="sl-plan" hidden></div>
         <div class="view-tabs" role="group" aria-label="View">${[["3d", "3D"], ["top", "Top view"], ["side", "Side view"]].map(([k, l]) => `<button type="button" data-mode2="${k}">${l}</button>`).join("")}</div>
         <div class="viewer-tools" id="sl-tools"><span class="pill views">${[["angle", "Angle"], ["front", "Front"], ["side", "Side"]].map(([k, l]) => `<button type="button" data-view="${k}">${l}</button>`).join("")}</span><span class="pill views" role="group" aria-label="What dragging does"><button type="button" data-grab="turn" title="Drag to turn the wall">Turn</button><button type="button" data-grab="move" title="Drag the TV, shelves and 3D shapes to move them">Move</button></span></div></div></div>
-      <div class="panel"><div id="sl-controls" style="display:grid;gap:22px">${panel()}</div><div class="summary" id="sl-summary"></div>
-        <div><h3><i>7</i>Send it to us</h3><div style="display:grid;gap:12px">
+      <div class="panel"><div id="sl-controls" style="display:grid;gap:22px">${panel()}</div>${Site.more("sl-sum", "Check your choices", `<div class="summary" id="sl-summary"></div>`)}
+        <div><h3><i>5</i>Send it to us</h3><div style="display:grid;gap:12px">
           <div class="row2"><label class="fld">Name *<input id="sl-name" autocomplete="name" value="${esc(f.name)}"></label><label class="fld">Phone<input id="sl-phone" type="tel" autocomplete="tel" value="${esc(f.phone)}"></label></div>
           <label class="fld">Email *<input id="sl-email" type="email" autocomplete="email" value="${esc(f.email)}"></label>
           <label class="fld">Notes (optional)<textarea id="sl-notes" placeholder="LED lighting, hidden wires, install, deadline…">${esc(f.notes)}</textarea></label>
@@ -582,8 +583,13 @@
       else if (d.f) { const it = S.items[+d.i]; it[d.f] = v; it.auto = false; if (it.type === "tv" && (d.f === "w" || d.f === "h")) { it.size = 0; const t = c.querySelector(`[data-tv="${d.i}"]`); if (t) t.value = ""; } fit(it); sync(); later(true); }
       else if (d.m) { const m = S.models[+d.mi]; if (!m) return; m[d.m] = v; m.auto = false; if (["yaw", "pitch", "roll"].includes(d.m)) { clearTimeout(scanTimer); scanTimer = setTimeout(() => { scan(m); later(true, 0); }, m.tri.length > 3e6 ? 250 : 40); } else { if (d.m === "sink" || d.m === "soft") shape(m); later(true); } }
     });
+    const addItem = (type) => {
+        const t = ITEMS[type], it = { type, w: t.w, h: t.h, mode: t.mode, name: "", x: 0, y: { tv: 40, fireplace: 10, shelf: 24, window: 36, outlet: 14, other: 36 }[type] || 0 }; if (type === "tv") it.size = 65;
+        let f = null; for (const k of ["shelf", "cabinet", "other", "fireplace"].includes(type) ? [1, 0.75, 0.5, 0.35] : [1]) { const w = r1(Math.min(t.w, S.W) * k); if ((f = freeSpot(w, Math.min(it.h, S.H), S.W / 2, it.y + it.h / 2))) { it.w = w; break; } }
+        if (type === "door") f = null; if (f) [it.x, it.y] = f.map(r1); else it.x = r1((S.W - it.w) / 2);
+        fit(it); S.items.push(it); S.items.forEach((q) => (q.auto = false)); S.open = "i" + (S.items.length - 1); redo(true); };
     c.addEventListener("change", (e) => {
-      const i = e.target, d = i.dataset, v = parseFloat(i.value);
+      const i = e.target, d = i.dataset, v = parseFloat(i.value); if ("adds" in d) { if (i.value) addItem(i.value); return; }
       if (d.n === "W" || d.n === "H") { redo(false); }                                     // the limits of the other sliders depend on the wall
       else if (d.tv != null) { const it = S.items[+d.tv], mid = it.x + it.w / 2; it.size = v || 0; if (v) { Object.assign(it, tvDims(v)); it.x = r1(mid - it.w / 2); } fit(it); redo(true); }
     });
@@ -600,14 +606,9 @@
       else if (d.turn) { const [i, k, a] = d.turn.split(","), m = S.models[+i]; m[k] = ((m[k] + +a + 180) % 360 + 360) % 360 - 180; scan(m); sync(); later(true); }
       else if (d.copy) { const i = +d.copy.slice(1); if (d.copy[0] === "m") { if (S.models.length < 12) placeModel({ ...S.models[i] }); } else { const it = { ...S.items[i], auto: false }, f = freeSpot(it.w, it.h, it.x + it.w / 2, it.y + it.h / 2); if (f) [it.x, it.y] = f.map(r1); else { it.x += 4; it.y += 4; } fit(it); S.items.push(it); S.open = "i" + (S.items.length - 1); } redo(true); }
       else if (d.del) { (d.del[0] === "m" ? S.models : S.items).splice(+d.del.slice(1), 1); S.open = ""; S.modelNote = ""; redo(true); }
-      else if (d.add) {
-        const t = ITEMS[d.add], it = { type: d.add, w: t.w, h: t.h, mode: t.mode, name: "", x: 0, y: { tv: 40, fireplace: 10, shelf: 24, window: 36, outlet: 14, other: 36 }[d.add] || 0 }; if (d.add === "tv") it.size = 65;
-        let f = null; for (const k of ["shelf", "cabinet", "other", "fireplace"].includes(d.add) ? [1, 0.75, 0.5, 0.35] : [1]) { const w = r1(Math.min(t.w, S.W) * k); if ((f = freeSpot(w, Math.min(it.h, S.H), S.W / 2, it.y + it.h / 2))) { it.w = w; break; } }
-        if (d.add === "door") f = null; if (f) [it.x, it.y] = f.map(r1); else it.x = r1((S.W - it.w) / 2);
-        fit(it); S.items.push(it); S.items.forEach((q) => (q.auto = false)); S.open = "i" + (S.items.length - 1); redo(true); }
       else if (d.mid) { const it = S.items[+d.mid]; it.x = r1((S.W - it.w) / 2); redo(true); }
       else if (d.g && d.g.startsWith("mode")) { S.items[+d.g.slice(4)].mode = d.k; redo(true); }
-      else if (d.g) { if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); drawPlan(); }
+      else if (d.g) { if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); if (d.g === "pattern" && d.k === "custom") setMode("top"); drawPlan(); }
     });
     wirePlan(); setMode(S.mode);
   }
