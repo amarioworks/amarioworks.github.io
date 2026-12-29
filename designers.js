@@ -798,15 +798,15 @@
   const paintRow = (bare) => `<div class="chips">${Object.entries(PAINTS).map(([k, v]) => chip("paint", k, k === "none" ? bare : v.label, k === S.paint, v.color ? `<span class="swatch" style="background:${v.color}"></span>` : "")).join("")}</div>`;
   function panelCut(kindRow) {
     return `
-      <div><h3><i>1</i>Your sign</h3>${kindRow}
+      <div><h3><i>1</i>Type &amp; size</h3>${kindRow}
+        ${sizeRow("Width", "Height", [4, 3], [96, 48])}
+        ${gap("Base")}<div class="chips">${chip("stand", "none", "None", S.stand === "none")}${chip("stand", "bar", "Line along the bottom", S.stand === "bar")}${chip("stand", "foot", "Line + wide foot", S.stand === "foot")}</div>
+      </div>
+      <div><h3><i>2</i>Text &amp; pictures</h3>
         ${signItems()}
         ${gap("Lettering")}${lettering()}
         ${gap("Letters")}<div class="chips">${chip("join", "0", "Separate", !S.join)}${chip("join", "1", "Joined into one piece", S.join)}</div>
         <p class="join-note" id="dz-join" style="margin-top:10px"></p>
-      </div>
-      <div><h3><i>2</i>Size</h3>
-        ${sizeRow("Width", "Height", [4, 3], [96, 48])}
-        ${gap("Base")}<div class="chips">${chip("stand", "none", "None", S.stand === "none")}${chip("stand", "bar", "Line along the bottom", S.stand === "bar")}${chip("stand", "foot", "Line + wide foot", S.stand === "foot")}</div>
       </div>
       <div><h3><i>3</i>Wood &amp; paint</h3>
         ${woodRow()}
@@ -823,13 +823,13 @@
     const kindRow = `<div class="chips" style="margin-bottom:14px">${chip("cut", "0", "On a board", !S.cut)}${chip("cut", "1", "Just the letters", S.cut)}</div>`;
     if (S.cut) return panelCut(kindRow);
     return `
-      <div><h3><i>1</i>Your sign</h3>${kindRow}
-        ${signItems()}
-        ${gap("Lettering")}${lettering()}
-      </div>
-      <div><h3><i>2</i>Size &amp; shape</h3>
+      <div><h3><i>1</i>Type &amp; size</h3>${kindRow}
         ${sizeRow("Width", "Height", [4, 3], [96, 48])}
         <div class="chips" style="margin-top:12px">${Object.entries(SHAPE_NAMES.sign).map(([k, v]) => chip("shape", k, v, k === S.shape)).join("")}</div>
+      </div>
+      <div><h3><i>2</i>Text &amp; pictures</h3>
+        ${signItems()}
+        ${gap("Lettering")}${lettering()}
       </div>
       <div><h3><i>3</i>Wood &amp; paint</h3>
         ${woodRow()}
