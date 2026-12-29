@@ -429,6 +429,15 @@
     face(top, edge, root, zb); for (const p of parts) { face(top, p.outer, p.holes, p.z); wall(top, p.outer, p.z, zb); for (const h of p.holes) wall(top, h, zb, p.z); } for (const r of rims) face(top, r.h, r.kids, zb);
     wall(side, edge, zb, -T); face(side, edge, [], -T, true); return { top, side };
   }
+  // the same shape as a mesh, in inches
+  function stlFile() {
+    const m = S._maps, T = S.T, tri = [], solid = (outer, holes, lo, hi) => { face(tri, outer, holes, hi); face(tri, outer, holes, lo, true); wall(tri, outer, hi, lo); for (const h of holes) wall(tri, h, lo, hi); };
+    if (S.cut) { for (const p of m.parts) solid(p.outer, p.holes, -T, 0); if (S._bar && S.stand === "foot") { const [a, b, c, e] = S._bar, D = Math.max(S.footD, T); solid([[a, b], [c, b], [c, e], [a, e]], [], -T / 2 - D / 2, -T / 2 + D / 2); } }
+    else { const g = solidOf(m); for (const l of [g.top, g.side]) for (const v of l) tri.push(v); }
+    const n = tri.length / 9, buf = new ArrayBuffer(84 + n * 50), d = new DataView(buf); new TextEncoder().encodeInto("AMARIOWORKS, units: inches", new Uint8Array(buf, 0, 80)); d.setUint32(80, n, true);
+    for (let i = 0; i < n; i++) { const t = tri.slice(i * 9, i * 9 + 9), u = [t[3] - t[0], t[4] - t[1], t[5] - t[2]], w = [t[6] - t[0], t[7] - t[1], t[8] - t[2]], N = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], L = Math.hypot(...N) || 1, o = 84 + i * 50; N.forEach((v, k) => d.setFloat32(o + k * 4, v / L, true)); t.forEach((v, k) => d.setFloat32(o + 12 + k * 4, v, true)); }
+    return new Blob([buf], { type: "model/stl" });
+  }
   // the same shape as real solids, with smooth curves instead of facets
   async function stepFile() {
     await Site.loadScript("step.js"); const Q = window.StepFile, m = S._maps, T = S.T, name = S.kind === "board" ? "Cutting board" : S.cut ? "Letters" : "Sign", F = Q.Step(`AMARIOWORKS ${name}`), fit = (l, k) => Q.ccw(Q.loop(l, 1 / k)), good = (s) => s.length > 1 && Math.abs(Q.area(s)) > 1e-4;
@@ -722,9 +731,9 @@
       const tag = S.kind === "sign" ? "sign" : "cutting-board";
       const files = [{ blob: preview, name: `${tag}-3d-preview.jpg` }, { blob: mock, name: `${tag}-layout.jpg` }, { blob: art, name: `${tag}-cut-artwork.png` }];
       if (S.kind === "sign" && S.cut) files.push({ blob: cutSvg(), name: "sign-cut-outline.svg" });
-      files.push({ blob: await stepFile(), name: `${tag}-3d.step` });
+      files.push({ blob: await stepFile(), name: `${tag}-3d.step` }, { blob: stlFile(), name: `${tag}-3d.stl` });
       S.items.filter((i) => i.type === "img" && i.blob).slice(0, 4).forEach((i, n) => files.push({ blob: i.blob, name: `customer-picture-${n + 1}.jpg` }));
-      const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "3D file": `${tag}-3d.step, a real solid at true size`, "Files attached": files.map((x) => x.name).join(", ") };
+      const common = { Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Quantity: f.qty, Notes: f.notes.trim(), "3D files": `${tag}-3d.step (a real solid at true size) and ${tag}-3d.stl (a mesh, open it in inches)`, "Files attached": files.map((x) => x.name).join(", ") };
       const list = S.items.map((it, n) => ({ it, r: (S._hit || {})["item" + n] })).filter((o) => o.r).map(({ it, r }, n) => `${n + 1}. ${it.type === "text" ? `Text "${it.text}" (${FONTS[it.font].label})` : `${it.g ? "Shape" : it.imp ? "Sign shape from a picture" : "Picture"}: ${it.name}`}, ${inch(r[2] - r[0])} × ${inch(r[3] - r[1])}, centre ${inch((r[0] + r[2]) / 2)} from left and ${inch((r[1] + r[3]) / 2)} from bottom`).join(" | ") || "None";
       let fields, subject;
       if (S.kind === "sign") {
@@ -1042,6 +1051,6 @@
       rebuild(false);
     },
     unmount() { ro && ro.disconnect(); ro = null; el = null; job++; },
-    _state: () => S, _step: stepFile,
+    _state: () => S, _step: stepFile, _stl: stlFile,
   };
 })();
