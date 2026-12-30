@@ -29,7 +29,7 @@
   const TVS = [32, 43, 50, 55, 65, 75, 77, 85, 98];
   const tvDims = (d) => ({ w: r1(d * 0.8716), h: r1(d * 0.4903) });
   const S = {
-    W: 120, H: 96, dir: "v", t: 0.75, gap: 0.75, min: 1.5, max: 6, pattern: "waves", L: 80, C: 150, swing: 40, angle: 0, shift: 20, cx: 50, cy: 50, calm: 14, clear: 1,
+    W: 120, H: 96, dir: "v", t: 0.75, gap: 0.75, min: 1.5, max: 6, pattern: "waves", L: 80, C: 150, swing: 40, angle: 0, shift: 20, cx: 50, cy: 50, calm: 14, clear: 1, fill: "none", setback: 0.5,
     finish: "oak", back: "black",
     items: [{ type: "tv", size: 65, ...tvDims(65), x: 0, y: 40, mode: "cut", name: "" }], form: { name: "", email: "", phone: "", notes: "" },
   };
@@ -187,6 +187,34 @@
     return { list: out, n };
   }
 
+  /* ---------- fillers: a thin strip between two slats that keeps dust out ----------
+     Only BAND deep front to back, whatever the slat depth, and it follows the lower of its two neighbors, SETBACK behind their front edge.
+     Each one is fastened to the side of one slat, so the pair hangs as one piece and the next slat slides past it. */
+  const BAND = 0.75, PLAY = 0.03, fillT = () => S.gap - PLAY;
+  function fillers(list) {
+    if (S.fill === "none") return []; const v = S.dir === "v", by = new Map(), out = []; for (const p of list) by.set(p.slat, [...(by.get(p.slat) || []), p]);
+    const read = (p) => { let k = 0; return (x) => { while (k > 0 && p.pts[k][0] > x) k--; while (k < p.pts.length - 2 && p.pts[k + 1][0] < x) k++; const [a, b] = [p.pts[k], p.pts[k + 1]], t = clamp((x - a[0]) / (b[0] - a[0] || 1), 0, 1); return a[1] + (b[1] - a[1]) * t; }; };
+    for (const [n, own] of by) {      // own: the slat it is fastened to. Upright: the one on its left. Level: the one above it
+      const next = by.get(v ? n + 1 : n - 1); if (!next) continue; const mine = [];
+      for (const p of own) for (const q of next) {
+        const a = Math.max(p.pts[0][0], q.pts[0][0]), b = Math.min(p.pts[0][0] + p.len, q.pts[0][0] + q.len); if (b - a < 1) continue;
+        const m = clamp(Math.ceil((b - a) / (S.models.length ? 0.4 : S.pattern === "flat" ? 200 : 1)), 1, 900), A = read(p), B = read(q), pts = []; for (let i = 0; i <= m; i++) { const x = a + (b - a) * i / m; pts.push([x, Math.max(0.25, Math.min(A(x), B(x)) - S.setback)]); }
+        const st = (b - a) / m, r = Math.min(m, Math.floor(BAND / st)), back = pts.map(([x], i) => { let d = pts[i][1] - BAND; for (let k = -r; k <= r; k++) { const j = pts[i + k]; if (j) d = Math.min(d, j[1] - Math.sqrt(Math.max(0, BAND * BAND - k * k * st * st))); } return [x, Math.max(0, d)]; });      // the same strength on steep parts as on flat ones
+        mine.push({ slat: n, own: p, c: p.c + (v ? 1 : -1) * (S.t + fillT()) / 2, pts, back, len: b - a, deep: Math.max(...pts.map((q) => q[1])) });
+      }
+      mine.forEach((f, i) => out.push({ ...f, name: `F${n}${mine.length > 1 ? "ABCDEFGH"[i] : ""}` }));
+    }
+    return out;
+  }
+  function layFillers(list) {      // laid flat nested into each other, since neighbors have nearly the same curve
+    const GAP = 0.4; let x = 0, prev = null, y = 0, bottom = 0, wide = 0; return list.map((f) => {
+      const s0 = f.pts[0][0], m = f.pts.length - 1, st = f.len / m, at = (P, u) => { const k = clamp(u / st, 0, m), i = Math.min(m - 1, Math.floor(k)); return P[i][1] + (P[i + 1][1] - P[i][1]) * (k - i); };
+      let ny = 0; if (prev) { const N = Math.ceil(Math.max(f.len, prev.len) / 0.4); ny = -1e9; for (let i = 0; i <= N; i++) { const u = i * 0.4, lo = u <= f.len + GAP ? at(f.back, u) : null; if (lo === null) continue; for (const k of [-0.4, -0.2, 0, 0.2, 0.4]) if (u + k >= 0 && u + k <= prev.len) ny = Math.max(ny, prev.y + prev.at(prev.f.pts, u + k) + Math.sqrt(Math.max(0, GAP * GAP - k * k)) + 0.05 - lo); } if (ny < -1e8) ny = prev.y + prev.f.deep + GAP; }
+      const low = Math.min(...f.back.map((q) => q[1])); if (!prev) ny = -low; if (prev && ny + f.deep - bottom > 48) { x += wide + 3; wide = 0; ny = -low; prev = null; }
+      if (!prev) bottom = 0; prev = { f, y: ny, at, len: f.len }; wide = Math.max(wide, f.len); y = Math.max(y, ny + f.deep); return { f, x: x - s0, y: ny, left: x, high: y };
+    });
+  }
+
   /* ---------- 3D ---------- */
   const tex = {};
   function woodTex(name) {
@@ -210,9 +238,9 @@
     const { cam, tgt, dist, yaw, pitch } = R;
     cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), Math.max(2, tgt.y + dist * Math.sin(pitch)), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch)); cam.lookAt(tgt); R.r.render(R.sc, cam);
   }
-  function slatMesh(list) {
+  function slatMesh(list, wide = S.t, mat) {
     let nv = 0, ni = 0; for (const p of list) { const m = p.pts.length; nv += m * 6 + 8; ni += (m - 1) * 18 + 12; }
-    const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), C = new Float32Array(nv * 3), I = new Uint32Array(ni), v = S.dir === "v", h = S.t / 2; let k = 0, q = 0;
+    const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), C = new Float32Array(nv * 3), I = new Uint32Array(ni), v = S.dir === "v", h = wide / 2; let k = 0, q = 0;
     const put = (s, c, z, ns, nc, nz, u, w, f) => { const a = k * 3; if (v) { P[a] = c; P[a + 1] = s; N[a] = nc; N[a + 1] = ns; } else { P[a] = s; P[a + 1] = c; N[a] = ns; N[a + 1] = nc; } P[a + 2] = z; N[a + 2] = nz; U[k * 2] = u; U[k * 2 + 1] = w; C[a] = C[a + 1] = C[a + 2] = f; return k++; };
     const tri = (a, b, c, flip) => { I[q++] = a; I[q++] = flip ? c : b; I[q++] = flip ? b : c; };
     for (const p of list) {
@@ -231,7 +259,7 @@
       for (const [j, e] of [[0, -1], [m - 1, 1]]) { const [s, d] = p.pts[j], a = put(s, p.c - h, 0, e, 0, 0, 0, w0, tone * 0.7), b1 = put(s, p.c + h, 0, e, 0, 0, 0.02, w0, tone * 0.7), c1 = put(s, p.c + h, d, e, 0, 0, 0.02, w0 + d / 14, tone), d1 = put(s, p.c - h, d, e, 0, 0, 0, w0 + d / 14, tone), f = (e > 0) === v; tri(a, b1, c1, f); tri(a, c1, d1, f); }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(P, 3)); g.setAttribute("normal", new THREE.BufferAttribute(N, 3)); g.setAttribute("uv", new THREE.BufferAttribute(U, 2)); g.setAttribute("color", new THREE.BufferAttribute(C, 3)); g.setIndex(new THREE.BufferAttribute(I, 1));
-    const m = material(FINISH[S.finish], true); m.side = THREE.DoubleSide; const me = new THREE.Mesh(g, m); me.castShadow = me.receiveShadow = true; me.userData.slats = true; return me;
+    const m = mat || material(FINISH[S.finish], true); m.side = THREE.DoubleSide; const me = new THREE.Mesh(g, m); me.castShadow = me.receiveShadow = true; me.userData.slats = true; return me;
   }
   function box(w, h, d, x, y, z, m, it) { const me = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); me.position.set(x + w / 2, y + h / 2, z + d / 2); me.castShadow = me.receiveShadow = true; if (it) me.userData.item = it; R.g.add(me); return me; }
   const plain = (c, rough = 0.6, extra) => new THREE.MeshStandardMaterial({ color: lin(c), roughness: rough, ...extra });
@@ -253,7 +281,7 @@
     const all = pieces(), side = Math.max(90, S.W * 1.1), top = Math.max(S.H * 1.6, 160);
     box(S.W + 2 * side, top, 1, -side, 0, -2.5, plain("#ddd7cc", 0.95)).castShadow = false; box(S.W + 2 * side, 1, 150, -side, -1, -2.5, material({ tex: "oak" })).castShadow = false; for (const [x, w] of [[-side, side], [S.W, side]]) box(w, 5, 0.7, x, 0, -1.5, plain("#f1eee7", 0.6)).castShadow = false;
     box(S.W, S.H, 0.75, 0, 0, -0.75, S.back === "match" ? material(FINISH[S.finish]) : plain(BACK[S.back].color, 0.95));
-    R.g.add(slatMesh(all.list)); S.items.forEach(drawItem);
+    R.g.add(slatMesh(all.list)); all.fill = fillers(all.list); if (all.fill.length) R.g.add(slatMesh(all.fill, fillT(), material(S.fill === "black" ? { color: "#1d1c1b" } : FINISH[S.finish], true))); S.items.forEach(drawItem);
     const big = Math.max(S.W, S.H); R.sun.position.set(-big * 0.75, S.H + big * 0.7, big * 1.0); R.sun.target.position.set(S.W / 2, S.H / 2, 0);
     const c = R.sun.shadow.camera; c.left = c.bottom = -big * 0.95; c.right = c.top = big * 0.95; c.near = 1; c.far = big * 4; c.updateProjectionMatrix();
     if (!keep) view(R.view || "angle", true);
@@ -289,12 +317,15 @@
 
   /* ---------- numbers and files ---------- */
   const tally = () => { const n = {}; for (const it of S.items) { const k = ITEMS[it.type].label; n[k] = (n[k] || 0) + 1; } return Object.entries(n).map(([k, v]) => v > 1 ? `${v} × ${k}` : k).join(", "); };
-  function totals({ list, n }) {
-    const area = list.reduce((a, p) => a + (p.len + 0.5) * (p.deep + 0.4), 0), ft = list.reduce((a, p) => a + p.len, 0) / 12;
-    stats = { list, n, ft, sheets: Math.max(1, Math.ceil(area / (48 * 96) / 0.88)), long: Math.max(0, ...list.map((p) => p.len)) };
+  function totals({ list, n, fill = [] }) {
+    const area = list.reduce((a, p) => a + (p.len + 0.5) * (p.deep + under() + 0.4), 0) + fill.reduce((a, f) => a + (f.len + 0.5) * (BAND + 0.5), 0), ft = list.reduce((a, p) => a + p.len, 0) / 12;
+    stats = { list, n, ft, fill, sheets: Math.max(1, Math.ceil(area / (48 * 96) / 0.88)), long: Math.max(0, ...list.map((p) => p.len)) };
     const s = $("sl-summary"); if (!s) return; const row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== n ? ` (${list.length} pieces)` : ""}, ${inch(S.t)} thick`) + row("Back panel", "0.75″ thick, stands 1.5″ off the wall") + row("Depth", S.models.length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (stats.long > 96 ? row("Note", "Slats over 8 ft are joined from two lengths") : "");
+    s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== n ? ` (${list.length} pieces)` : ""}, ${inch(S.t)} thick`) + row("Back panel", "0.75″ thick, stands 1.5″ off the wall") + (stats.fill.length ? row("Between the slats", `${S.fill === "black" ? "Black" : "Matching"} filler, set back ${inch(S.setback)}`) : "") + row("Depth", S.models.length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (stats.long > 96 ? row("Note", "Slats over 8 ft are joined from two lengths") : "");
   }
+  const flip = (L) => L.slice().reverse().map((g) => g.slice().reverse());
+  function fillLoop(f, fit) { const front = fit(f.pts), back = flip(fit(f.back)), a = back[0][0], b = back[back.length - 1].slice(-1)[0], c = front[0][0], d = front[front.length - 1].slice(-1)[0], L = [...back]; if (Math.hypot(b[0] - c[0], b[1] - c[1]) > 1e-7) L.push([b, c]); L.push(...front); if (Math.hypot(d[0] - a[0], d[1] - a[1]) > 1e-7) L.push([d, a]); return L; }      // a filler's outline: (along, out from the panel)
+  const fillFit = (Q) => (P) => smoothFront({ pts: P, len: P[P.length - 1][0] - P[0][0] }, Q), fillLines = (P) => { const L = (S.pattern === "flat" && !S.models.length ? [P[0], P[P.length - 1]] : slim(P)).slice().reverse(); return plain2(L); };
   function slim(P) {      // leave out points that sit on straight runs (within 0.004")
     const keep = new Uint8Array(P.length), st = [[0, P.length - 1]]; keep[0] = keep[P.length - 1] = 1;
     while (st.length) { const [a, b] = st.pop(), [s0, d0] = P[a], [s1, d1] = P[b]; let m = 0.004, k = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(P[i][1] - d0 - (d1 - d0) * (P[i][0] - s0) / (s1 - s0)); if (e > m) { m = e; k = i; } } if (k > 0) { keep[k] = 1; st.push([a, k], [k, b]); } } return P.filter((_, i) => keep[i]);
@@ -358,7 +389,7 @@
   const under = () => JOINT.panel + JOINT.slack + JOINT.lip;
   function flatSpots() {      // where the sheets and the strips lie in the cutting layout, below the slats: sheets keep their arrangement with 3 inches between them, strips are stacked under those
     const v = S.dir === "v", B = build(), gap = 3, sheets = B.sheets.map((q) => { const a = (q.i - 1) * gap, l = (q.j - 1) * gap; return { q, dx: v ? a : l, dy: v ? l : a }; }), top = -(S.H + gap * (v ? B.cutsL.length : B.cutsA.length) + 12); let y = top - 14;
-    const bars = B.bars.map((b) => { const w = b.b1 - b.b0, len = b.a1 - b.a0; y -= w + 1.5; return { b, w, len, y }; }); return { sheets, top, bars };
+    const bars = B.bars.map((b) => { const w = b.b1 - b.b0, len = b.a1 - b.a0; y -= w + 1.5; return { b, w, len, y }; }); const L = layFillers(stats.fill), high = Math.max(0, ...L.map((q) => q.high)); y -= high + 8; return { sheets, top, bars, fill: L.map((q) => ({ ...q, y: q.y + y })), fillTop: y + high };
   }
   const half = (q) => { q[0].half = 1; q[1].half = 2; return q; }, keepHalf = (g, n) => { if (g.half) n.half = g.half; return n; };      // half: the two quarters of one half circle, written as a true arc
   const KA = 0.5522847498, relief = ([cx, cy], [ux, uy], [vx, vy]) => half([[[cx + ux, cy + uy], [cx + ux + KA * vx, cy + uy + KA * vy], [cx + vx + KA * ux, cy + vy + KA * uy], [cx + vx, cy + vy]], [[cx + vx, cy + vy], [cx + vx - KA * ux, cy + vy - KA * uy], [cx - ux + KA * vx, cy - uy + KA * vy], [cx - ux, cy - uy]]]);      // a half circle, so a round bit leaves a square seat
@@ -383,6 +414,7 @@
     const F = flatSpots(), move = (l, dx, dy) => pointsOf(l).map(([a, b, c]) => [a + dx, b + dy, c]);
     for (const { q, dx, dy } of F.sheets) { const l = sheetLoops(q), Y = dy + F.top; pl(move(l.rim, dx, Y), "PANEL"); for (const h of l.open) pl(move(h, dx, Y), "PANEL"); for (const h of l.slots) pl(move(h, dx, Y), "PANEL_SLOTS"); for (const { round: [a, b, r] } of l.screws) o.push("0", "CIRCLE", "8", "PANEL_SCREW_HOLES", "10", f(a + dx), "20", f(b + Y), "30", "0", "40", f(r)); }
     for (const { b, w, len, y } of F.bars) { pl([[0, y], [len, y], [len, y + w], [0, y + w]], "WALL_STRIPS"); tx(b.name, 1, y + 0.6, 0.5); }
+    for (const { f: q, x, y, left } of F.fill) { pl(pointsOf(fillLoop(q, fillLines)).map(([a, b, c]) => [a + x, b + y, c]), "FILLERS"); tx(q.name, left + 1, y + q.pts[0][1] - 0.5, 0.3); }
     o.push("0", "ENDSEC", "0", "EOF"); return new Blob([o.join("\r\n") + "\r\n"], { type: "application/dxf" });
   }
   function smoothFront(p, Q) {
@@ -394,6 +426,7 @@
   async function step() {      // the whole wall, standing up (Z is height): every slat, panel sheet and wall strip is its own named solid
     await Site.loadScript("step.js"); const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1) => { const b = F.body(name, (x, y, z) => [x, -z, y]); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
     for (const p of stats.list) { const b = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z]), w = v ? p.c : -p.c; b.block(slatLoop(p, smoothFront(p, Q)), [], w - h, w + h); b.done(); }
+    for (const f of stats.fill) { const b = F.body(`Filler ${f.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z]), w = v ? f.c : -f.c, k = fillT() / 2; b.block(fillLoop(f, fillFit(Q)), [], w - k, w + k); b.done(); }
     for (const q of B.sheets) { const l = sheetLoops(q); put(q.name, l.rim, [...l.open, ...l.slots, ...l.screws], -J.panel, 0); }
     for (const b of B.bars) put(b.name, barLoop(b), [], -J.panel - J.strip, -J.panel);
     return F.file();
@@ -404,13 +437,20 @@
   async function rhinoFile() {
     const [r] = await Promise.all([Promise.race([rhinoLib(), new Promise((_, no) => setTimeout(() => no(new Error("Rhino writer took too long")), 25000))]), Site.loadScript("step.js")]), Q = window.StepFile, doc = new r.File3dm(), v = S.dir === "v", h = S.t / 2, V3 = (p) => ({ X: p[0], Y: p[1], Z: 0 });
     const set = doc.settings; set.modelUnitSystem = r.UnitSystem.Inches; set.modelAbsoluteTolerance = 0.001;
-    const layer = {}; for (const [n, c] of [["Slats", [166, 112, 64]], ["Back panel", [60, 60, 60]], ["Wall strips", [190, 150, 60]], ["CUT - Slats", [200, 40, 40]], ["CUT - Panel outline", [30, 90, 200]], ["CUT - Panel slots", [20, 140, 80]], ["CUT - Panel screw holes", [200, 60, 180]], ["CUT - Wall strips", [190, 130, 20]], ["Labels", [120, 120, 120]]]) layer[n] = doc.layers.addLayer(n, { r: c[0], g: c[1], b: c[2], a: 255 });
+    const layer = {}; for (const [n, c] of [["Slats", [166, 112, 64]], ...(stats.fill.length ? [["Fillers", [90, 80, 70]], ["CUT - Fillers", [230, 120, 0]], ["MARK - Filler goes here", [150, 150, 150]]] : []), ["Back panel", [60, 60, 60]], ["Wall strips", [190, 150, 60]], ["CUT - Slats", [200, 40, 40]], ["CUT - Panel outline", [30, 90, 200]], ["CUT - Panel slots", [20, 140, 80]], ["CUT - Panel screw holes", [200, 60, 180]], ["CUT - Wall strips", [190, 130, 20]], ["Labels", [120, 120, 120]]]) layer[n] = doc.layers.addLayer(n, { r: c[0], g: c[1], b: c[2], a: 255 });
     const attr = (name, l) => { const a = new r.ObjectAttributes(); a.name = name; a.layerIndex = layer[l]; return a; };
     const curve = (loop, dx = 0, dy = 0) => { if (loop.round) { const [x, y, q] = loop.round; return new r.ArcCurve(new r.Circle({ X: x + dx, Y: y + dy, Z: 0 }, q)); } const c = new r.PolyCurve(); loop.forEach((g, i) => { if (g.half === 2) return; const P = (g.half ? [g[0], g[3], loop[i + 1][3]] : g).map((p) => V3([p[0] + dx, p[1] + dy])); c.append(g.half ? new r.ArcCurve(new r.Arc(P[0], P[1], P[2])) : P.length === 2 ? new r.LineCurve(P[0], P[1]) : r.NurbsCurve.create(false, 3, P)); }); if (!c.isClosed) throw new Error("open outline"); return c; };
     const place = (m) => { const x = new r.Transform(0); for (const k of Object.keys(x)) x[k] = 0; return Object.assign(x, m, { M33: 1 }); }, loops = new Map();
     for (const p of stats.list) { const l = slatLoop(p, smoothFront(p, Q)); loops.set(p, l); const e = r.Extrusion.create(curve(l), S.t, true); if (!e || !e.isSolid) throw new Error("slat " + p.name); e.transform(place(v ? { M02: 1, M03: p.c - h, M11: -1, M20: 1 } : { M00: 1, M11: -1, M22: -1, M23: p.c + h })); doc.objects.addExtrusion(e, attr(`Slat ${p.name}`, "Slats")); }
     for (const { p, x, y, left } of layFlat()) { const X = x + S.W + 24; doc.objects.addCurve(curve(loops.get(p), X, y), attr(`Slat ${p.name}`, "CUT - Slats")); doc.objects.addTextDot(p.name, { X: left + S.W + 25.5, Y: y + 0.6, Z: 0 }, attr(`Slat ${p.name}`, "Labels")); }
-    const J = JOINT, X0 = S.W + 24, F = flatSpots(), solid = (rim, holes, name, l, thick, front) => {      // a flat part standing in the wall, its face FRONT inches behind the back of the slats; written the way Rhino writes its own extruded solids, which keeps the file small enough to email
+    const open = (loop, dx, dy) => { const c = new r.PolyCurve(); for (const g of loop) { const P = g.map((p) => V3([p[0] + dx, p[1] + dy])); c.append(P.length === 2 ? new r.LineCurve(P[0], P[1]) : r.NurbsCurve.create(false, 3, P)); } return c; }, spots = new Map(layFlat().map((q) => [q.p, q])), flat = flatSpots();
+    for (const { f, x, y, left } of flat.fill) {
+      const l = fillLoop(f, fillFit(Q)), w = fillT(), e = r.Extrusion.create(curve(l), w, true); if (!e || !e.isSolid) throw new Error("filler " + f.name);
+      e.transform(place(v ? { M02: 1, M03: f.c - w / 2, M11: -1, M20: 1 } : { M00: 1, M11: -1, M22: -1, M23: f.c + w / 2 })); doc.objects.addExtrusion(e, attr(`Filler ${f.name}`, "Fillers"));
+      doc.objects.addCurve(curve(l, x + S.W + 24, y), attr(`Filler ${f.name}`, "CUT - Fillers")); doc.objects.addTextDot(f.name, { X: left + S.W + 22, Y: y + f.pts[0][1] - 0.4, Z: 0 }, attr(`Filler ${f.name}`, "Labels"));
+      const on = spots.get(f.own); if (on) doc.objects.addCurve(open(fillLines(f.pts), on.x + S.W + 24, on.y), attr(`Filler ${f.name} front edge`, "MARK - Filler goes here"));
+    }
+    const J = JOINT, X0 = S.W + 24, F = flat, solid = (rim, holes, name, l, thick, front) => {      // a flat part standing in the wall, its face FRONT inches behind the back of the slats; written the way Rhino writes its own extruded solids, which keeps the file small enough to email
       // Rhino keeps the outline in a frame of its own choosing and reads the holes in that same frame, so carry each hole into it first
       const e = r.Extrusion.create(curve(Q.ccw(rim)), thick, true), T = e.getProfileTransformation(0), to = ([x, y]) => { const a = x - T.M03, b = y - T.M13; return [T.M00 * a + T.M10 * b, T.M01 * a + T.M11 * b]; }, into = (c) => { const o = c.map((g) => keepHalf(g, g.map(to))); if (c.round) o.round = [...to(c.round), c.round[2]]; return o; }; for (const q of holes) if (!e.addInnerProfile(curve(into(q)))) throw new Error("hole in " + name); if (!e.isSolid) throw new Error(name);
       e.transform(place({ M00: 1, M12: -1, M13: front + thick, M21: 1 })); doc.objects.addExtrusion(e, attr(name, l)); };
@@ -420,16 +460,17 @@
     }
     for (const { b, w, len, y } of F.bars) { solid(barLoop(b), [], b.name, "Wall strips", J.strip, J.panel); doc.objects.addCurve(curve(square([[0, y], [len, y], [len, y + w], [0, y + w]]), X0, 0), attr(b.name, "CUT - Wall strips")); doc.objects.addTextDot(b.name, { X: X0 - 8, Y: y + w / 2, Z: 0 }, attr(b.name, "Labels")); }
     const seen = new Set(), rowY = F.top - 5; for (const p of stats.list) if (!seen.has(p.slat)) { seen.add(p.slat); const k = build().cutsA.filter((c) => c <= p.c).length - 1; doc.objects.addTextDot(String(p.slat), v ? { X: X0 + p.c + k * 3, Y: rowY, Z: 0 } : { X: X0 - 3, Y: F.top + p.c + k * 3, Z: 0 }, attr(`Slat ${p.slat}`, "Labels")); }
-    hanging().forEach((t, i) => doc.objects.addTextDot(`${i + 1}. ${t}`, { X: 0, Y: 0, Z: S.H + 8 + (4 - i) * 6 }, attr("How it hangs", "Labels")));
+    hanging().forEach((t, i) => doc.objects.addTextDot(`${i + 1}. ${t}`, { X: 0, Y: 0, Z: S.H + 8 + (5 - i) * 6 }, attr("How it hangs", "Labels")));
     const opt = new r.File3dmWriteOptions(); opt.version = 7; opt.saveUserData = false; const bytes = doc.toByteArray(opt); /* version 7 opens in Rhino 7, 8 and newer */ if (!bytes || bytes.length < 1000) throw new Error("empty file"); return new Blob([bytes], { type: "model/vnd.3dm" });
   }
   async function solidFile() { try { return { blob: await rhinoFile(), name: "slat-wall.3dm" }; } catch (err) { console.warn("Rhino file:", err); return { blob: await step(), name: "slat-wall-3d.step" }; } }      // if the Rhino writer can't run in this browser, the order still goes with a STEP file
   const hanging = () => { const J = JOINT, v = S.dir === "v"; return [
     `Screw the ${inch(J.strip)} wall strips to the studs${v ? "" : ". They stand upright, so where one misses a stud, add blocking or use wall anchors rated for the weight"}.`,
     `Screw the ${inch(J.panel)} back panel sheets to the strips, through the small holes. The slats cover the screws.`,
+    ...(stats.fill.length ? [`Before hanging, glue or brad each filler to the ${v ? "right side" : "underside"} of the slat with the same number (F12 goes on slat 12), with its front edge on the marked line. ${v ? "Then hang the slats from left to right" : "Then hang the slats from the top down"}.`] : []),
     v ? `Push each slat's hooks into its slots ${inch(J.drop)} high, then pull it down ${inch(J.drop)}. The hooks grip the back of the panel and its weight keeps it locked.` : `Push each slat's hooks into its slots ${inch(J.drop)} to the right, then slide it left ${inch(J.drop)}. Put one brad or a dab of glue in each slat so it can't slide back.`,
     v ? `Leave ${inch(J.drop)} free above the wall, or the slats can't be lifted on.` : `Leave ${inch(J.drop)} free on the right side, or the slats can't be slid on.`]; };
-  const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${B.bars.length} wall strips, ${n} hooks. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
+  const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${B.bars.length} wall strips, ${n} hooks${stats.fill.length ? `, ${stats.fill.length} fillers (${BAND}″ front to back, ${inch(fillT())} thick so the next slat can slide past)` : ""}. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
   async function pack(files) {      // a normal .zip, for walls whose files are too big to email as they are
     const crcT = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; }), parts = [], dir = []; let at = 0; const num = (...f) => { const o = []; for (const [v, n] of f) for (let i = 0; i < n; i++) o.push(Math.floor(v / 2 ** (8 * i)) & 255); return new Uint8Array(o); }, d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, day = (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
     for (const f of files) {
@@ -448,7 +489,7 @@
     try {
       const keep = [R.yaw, R.pitch, R.dist, R.view]; view("angle"); const a = await shot(); view("front"); const b = await shot(); [R.yaw, R.pitch, R.dist] = keep; view(keep[3] || "angle", true); draw();
       const solid = await solidFile(), P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }], cad = [solid, { blob: dxf(), name: "slat-profiles-inches.dxf" }], big = cad[0].blob.size + cad[1].blob.size > 7e6; if (big) files.push({ blob: await pack(cad), name: "slat-wall-files.zip" }); else files.push(...cad); let left = 5 * 1048576; for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
-      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": `${big ? "slat-wall-files.zip (unzip it first), with " : ""}${solid.name}: the assembled wall as solids (slats, back panel, wall strips)${solid.name.endsWith(".3dm") ? ", and every part laid flat to cut, on its own layers" : "; the cutting layout is in the DXF"}`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, Depth: `${inch(S.min)} to ${inch(S.max)}`,
+      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": `${big ? "slat-wall-files.zip (unzip it first), with " : ""}${solid.name}: the assembled wall as solids (slats, ${stats.fill.length ? "fillers, " : ""}back panel, wall strips)${solid.name.endsWith(".3dm") ? ", and every part laid flat to cut, on its own layers" : "; the cutting layout is in the DXF"}`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
         Shape: P.label + (P.p.length ? ": " + P.p.map((k) => `${PARAMS[k][0]} ${S[k]}`).join(", ") : ""), Finish: FINISH[S.finish].label, "Back panel": BACK[S.back].label + ", 0.75″ thick, in " + build().sheets.length + " sheet" + (build().sheets.length > 1 ? "s" : ""), ...Object.fromEntries(S.models.map((m, i) => [`3D shape ${i + 1}`, `${m.name}: ${inch(m.w)} × ${inch(modelH(m))}, sticks out ${inch(m.depth)}, center ${inch(m.x)} from the left and ${inch(m.y)} from the floor, turned ${m.yaw}°/${m.pitch}°/${m.roll}°, set back ${m.sink}%`])), "On the wall": S.items.map(itemText).join(" | ") || "Nothing", Material: `about ${stats.sheets} sheets`, Notes: f.notes.trim(), "Files attached": files.map((x) => x.name).join(", ") } });
     } catch (err) { btn.disabled = false; btn.innerHTML = 'Send my slat wall <span class="arr">→</span>'; say(err.message); }
     Site.loading(false);
@@ -500,7 +541,10 @@
         ${S.pattern === "custom" ? `<div class="chips" style="margin-top:12px"><button type="button" class="chip" data-net="smooth">Smooth it</button><button type="button" class="chip" data-net="flat">Flatten it</button><button type="button" class="chip" data-net="mirror">Mirror left to right</button></div>` : ""}
         <div class="sl-two" style="margin:14px 0 12px">${main.map((k) => num(k, ...PARAMS[k])).join("")}${num("max", S.pattern === "flat" ? "Slat depth (in)" : "Deepest (in)", 0.75, 16, 0.25)}</div>
         ${fine ? Site.more("sl-fine", "Fine-tune the shape", `<div class="sl-two">${fine}</div>`) : ""}</div>
-      <div><h3><i>4</i>Wood or color</h3><div class="chips">${Object.entries(FINISH).map(([k, t]) => chip("finish", k, t.label, k === S.finish, t.color)).join("")}</div></div>
+      <div><h3><i>4</i>Wood or color</h3><div class="chips">${Object.entries(FINISH).map(([k, t]) => chip("finish", k, t.label, k === S.finish, t.color)).join("")}</div>
+        <div class="adj-label" style="margin:14px 0 8px">Between the slats</div><div class="chips">${chip("fill", "none", "Open", S.fill === "none")}${chip("fill", "match", "Filled, same wood", S.fill === "match")}${chip("fill", "black", "Filled, black", S.fill === "black")}</div>
+        ${S.fill === "none" ? "" : `<div style="margin-top:12px">${num("setback", "Set back from the front (in)", 0.125, 6, 0.125)}</div>`}
+        <p class="tool-note" style="margin:8px 0 0">A thin filler strip keeps dust out from between the slats.</p></div>
       <div style="display:grid;gap:10px">${Site.more("sl-3d", "3D shapes: lion, deer, heart…", modelPanel(), S.models.length > 0)}
       ${Site.more("sl", "More options", `<div class="sl-two">${num("t", "Slat thickness (in)", 0.5, 3, 0.25)}${num("gap", "Gap between (in)", 0.25, 6, 0.25)}${S.items.length ? num("clear", "Gap around items (in)", 0, 12, 0.25) + num("calm", "Flatten near items (in)", 0, 60, 1) : ""}</div>
         <div class="adj-label">Behind the slats</div><div class="chips">${Object.entries(BACK).map(([k, t]) => chip("back", k, t.label, k === S.back)).join("")}</div>`)}</div>`;
