@@ -68,6 +68,21 @@
     const sc = g.scenes && g.scenes[g.scene || 0]; (sc ? sc.nodes : g.nodes.map((_, i) => i)).forEach((i) => walk(i, new THREE.Matrix4())); return new Float32Array(o);
   }
   function unpack(b64) { const t = atob(b64), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); const dv = new DataView(u.buffer), nv = dv.getUint32(0, true), f0 = 4 + nv * 6, n = (u.length - f0) / 2, o = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const k = dv.getUint16(f0 + i * 2, true); for (let c = 0; c < 3; c++) o[i * 3 + c] = dv.getUint16(4 + k * 6 + c * 2, true); } return o; }
+  /* ready-made shapes: a small grid of heights, turned into a surface when it's picked */
+  const SHAPES = { lion: "Lion", bear: "Bear", deer: "Deer", bull: "Bull", horse: "Horse", elephant: "Elephant", owl: "Owl", turtle: "Sea turtle", octopus: "Octopus", whale: "Whale tail", skull: "Skull", face: "Face", heart: "Heart", rose: "Rose", moon: "Moon", mountain: "Mountains", guitar: "Guitar" };
+  function surface(b64) {
+    const t = atob(b64), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); const dv = new DataView(u.buffer), w = dv.getUint16(0, true), h = dv.getUint16(2, true), k = dv.getFloat32(4, true) / 65534, o = [], at = (x, y) => dv.getUint16(8 + (y * w + x) * 2, true);
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) { const c = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(([a, b]) => [a, h - 1 - b, at(a, b)]).filter((q) => q[2]); if (c.length < 3) continue; for (let i = 2; i < c.length; i++) for (const q of [c[0], c[i - 1], c[i]]) o.push(q[0], q[1], (q[2] - 1) * k); }
+    return new Float32Array(o);
+  }
+  const chosen = () => { const i = S.open && S.open[0] === "m" ? +S.open.slice(1) : S.models.length - 1; return S.models[i] ? i : S.models.length - 1; };      // the shape whose card is open, or the last one
+  async function preset(k) {
+    const skull = k === "skull"; await Site.loadScript(skull ? "skull.js" : `vendor/shapes/${k}.js`); if (!el) return;
+    const tri = skull ? unpack(window.SKULL_SAMPLE) : surface(window.SLAT_SHAPES[k]), i = chosen(), swap = !S.addShape && i >= 0 && S.models[i].preset ? i : -1, was = S.models[swap];
+    useModel(tri, SHAPES[k], null, skull ? "z" : undefined, swap, { preset: k, sink: skull ? 45 : 0 }); S.addShape = false;
+    if (was) { const m = S.models[swap]; m.auto = was.auto; if (!S.items.length && S.models.every((q) => q.auto)) spread(S.models); else { m.w = r1(Math.min(m.w, S.H * 0.95 / m.scan.ar)); m.depth = Math.round(clamp(m.w * m.scan.deep * 0.3, 2, 12) * 4) / 4; } }
+    redo(true);
+  }
   const GRID = 380;
   function scan(m) {   // orthographic view from the front onto a grid; the nearest surface wins
     const rad = Math.PI / 180, M = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(m.pitch * rad, m.yaw * rad, m.roll * rad, "ZXY")); if (m.up === "z") M.multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
@@ -106,11 +121,11 @@
     else { const full = S.models.length ? S.models[S.models.length - 1].w : Math.min(S.W * 0.6, S.H * 0.78 / m.scan.ar); for (const k of [1, 0.8, 0.65, 0.5, 0.4, 0.3, 0.2]) { const w = full * k, h = w * m.scan.ar, f = freeSpot(w, h, S.W / 2, S.H / 2); if (!f && k > 0.2) continue; m.w = r1(w); [m.x, m.y] = f ? [r1(f[0] + w / 2), r1(f[1] + h / 2)] : [S.W / 2, S.H / 2]; break; } m.depth = Math.round(clamp(m.w * m.scan.deep * 0.3, 2, 12) * 4) / 4; S.models.push(m); }
     S.open = "m" + (S.models.length - 1);
   }
-  function useModel(tri, name, blob, up, swap = -1) {
+  function useModel(tri, name, blob, up, swap = -1, more = {}) {
     if (!tri.length) throw new Error("No 3D shape was found in that file.");
     for (let i = 0; i < tri.length; i += 997) if (!Number.isFinite(tri[i])) throw new Error("That file looks damaged. Try saving it again.");
     if (swap < 0 && S.models.length >= 12) throw new Error("That's the most shapes one wall can hold. Remove one first.");
-    const m = { name, blob, tri, up, w: 10, x: S.W / 2, y: S.H / 2, depth: 6, sink: 45, soft: 1, yaw: 0, pitch: 0, roll: 0 }; scan(m);
+    const m = { name, blob, tri, up, w: 10, x: S.W / 2, y: S.H / 2, depth: 6, sink: 45, soft: 1, yaw: 0, pitch: 0, roll: 0, ...more }; scan(m);
     if (swap >= 0) { const o = S.models[swap]; Object.assign(m, { w: o.w, x: o.x, y: o.y, depth: o.depth }); S.models[swap] = m; } else placeModel(m);
   }
   async function openModel(file, swap = -1) {
@@ -458,16 +473,17 @@
     const rg = (k, label, lo, hi, step) => range(`data-mi="${i}" data-m="${k}"`, label, m[k], lo, hi, step), t = (k, a, l) => `<button type="button" class="chip" data-turn="${i},${k},${a}">${l}</button>`;
     return `<div class="item-card" data-card="m${i}">${cardHead("m" + i, m.name, `${inch(m.w)} × ${inch(modelH(m))}`)}<div class="sl-body"${S.open === "m" + i ? "" : " hidden"}>
       <div class="sl-two">${rg("w", "Size, width (in)", 4, Math.round(S.W * 1.5), 0.5)}${rg("depth", "How far it sticks out (in)", 0.5, 24, 0.25)}</div>
-      <div class="fld">Which way it faces</div><div class="chips">${t("yaw", -90, "Turn left")}${t("yaw", 90, "Turn right")}${t("pitch", -90, "Tip back")}${t("pitch", 90, "Tip forward")}${t("roll", 90, "Spin")}</div>
+      <div class="fld">Which way it faces</div><div class="chips">${m.preset && m.preset !== "skull" ? "" : t("yaw", -90, "Turn left") + t("yaw", 90, "Turn right") + t("pitch", -90, "Tip back") + t("pitch", 90, "Tip forward")}${t("roll", 90, "Spin")}<button type="button" class="chip" data-flip="${i}">Mirror</button></div>
       ${Site.more("sl-mpos", "Exact position and angle", `<div class="sl-two">${rg("x", "Center, from left (in)", 0, S.W, 0.5)}${rg("y", "Center, from floor (in)", 0, S.H, 0.5)}${rg("yaw", "Turn (degrees)", -180, 180, 1)}${rg("pitch", "Tip (degrees)", -180, 180, 1)}${rg("roll", "Spin (degrees)", -180, 180, 1)}${rg("sink", "Set back into the wall (%)", 0, 95, 1)}${rg("soft", "Soften (%)", 0, 12, 1).replace('data-u="%"', 'data-u=""')}</div>`)}
-      <div class="chips"><button type="button" class="chip" data-mcenter="${i}">Center it</button><button type="button" class="chip" data-swap="${i}">Use a different model</button></div></div></div>`;
+      <div class="chips"><button type="button" class="chip" data-mcenter="${i}">Center it</button>${m.preset ? "" : `<button type="button" class="chip" data-swap="${i}">Use a different model</button>`}</div></div></div>`;
   }
   function modelPanel() {
     const n = S.models.length;
-    return `<p class="tool-note" style="margin:0 0 12px">The slats will follow the shape of a 3D model you add.</p>
-      ${n ? `<div style="display:grid;gap:10px;margin-bottom:12px">${S.models.map(modelCard).join("")}</div>` : ""}
-      <div class="drop" id="sl-drop" role="button" tabindex="0"><b>${n ? "Add another 3D model" : "Import a 3D model"}</b>: tap to choose, or drag it here<small>STL, OBJ or GLB, up to 80 MB</small></div>
-      <div class="chips" style="margin-top:10px"><button type="button" class="chip" data-sample="1">${n ? "+ Add a skull" : "Try it with a skull"}</button>${n > 1 ? `<button type="button" class="chip" data-spread="1">Space shapes evenly</button>` : ""}</div>
+    const cur = n && !S.addShape ? S.models[chosen()].preset : "", mine = n && S.models[chosen()].preset;
+    return `<p class="tool-note" style="margin:0 0 10px">${!n ? "Pick a shape and the slats will follow it." : S.addShape || !mine ? "Pick a shape to add it to the wall." : "Tap another shape to change this one."}</p>
+      <div class="frame-grid shape-grid">${Object.entries(SHAPES).map(([k, t]) => `<button type="button" class="frame-opt${k === cur ? " on" : ""}" data-sample="${k}" aria-pressed="${k === cur}"><img src="vendor/shapes/${k}.webp" alt="" width="72" height="72" loading="lazy"><span>${t}</span></button>`).join("")}</div>
+      ${n ? `<div class="chips" style="margin:10px 0 12px">${mine ? `<button type="button" class="chip${S.addShape ? " on" : ""}" data-addshape="1">+ Add another shape</button>` : ""}${n > 1 ? `<button type="button" class="chip" data-spread="1">Space shapes evenly</button>` : ""}</div><div style="display:grid;gap:10px;margin-bottom:12px">${S.models.map(modelCard).join("")}</div>` : ""}
+      <div class="drop" id="sl-drop" role="button" tabindex="0" style="margin-top:10px"><b>Use your own 3D model</b>: tap to choose, or drag it here<small>STL, OBJ or GLB, up to 80 MB</small></div>
       <p class="form-note muted" id="sl-model-note" style="font-size:13px;margin:10px 0 0">${esc(S.modelNote || "")}</p>`;
   }
   function panel() {
@@ -485,14 +501,14 @@
         <div class="sl-two" style="margin:14px 0 12px">${main.map((k) => num(k, ...PARAMS[k])).join("")}${num("max", S.pattern === "flat" ? "Slat depth (in)" : "Deepest (in)", 0.75, 16, 0.25)}</div>
         ${fine ? Site.more("sl-fine", "Fine-tune the shape", `<div class="sl-two">${fine}</div>`) : ""}</div>
       <div><h3><i>4</i>Wood or color</h3><div class="chips">${Object.entries(FINISH).map(([k, t]) => chip("finish", k, t.label, k === S.finish, t.color)).join("")}</div></div>
-      <div style="display:grid;gap:10px">${Site.more("sl-3d", "Use a 3D model", modelPanel(), S.models.length > 0)}
+      <div style="display:grid;gap:10px">${Site.more("sl-3d", "3D shapes: lion, deer, heart…", modelPanel(), S.models.length > 0)}
       ${Site.more("sl", "More options", `<div class="sl-two">${num("t", "Slat thickness (in)", 0.5, 3, 0.25)}${num("gap", "Gap between (in)", 0.25, 6, 0.25)}${S.items.length ? num("clear", "Gap around items (in)", 0, 12, 0.25) + num("calm", "Flatten near items (in)", 0, 60, 1) : ""}</div>
         <div class="adj-label">Behind the slats</div><div class="chips">${Object.entries(BACK).map(([k, t]) => chip("back", k, t.label, k === S.back)).join("")}</div>`)}</div>`;
   }
   function sync() {   // put the current numbers back into every slider and box
     el.querySelectorAll('#sl-controls input[type="range"]').forEach((i) => { const d = i.dataset, v = d.n ? S[d.n] : d.f ? (S.items[+d.i] || {})[d.f] : d.m ? (S.models[+d.mi] || {})[d.m] : null; if (v != null && Math.abs(+i.value - v) > 1e-6) { i.value = v; i.dispatchEvent(new Event("sync")); } });
   }
-  const redo = (keep) => { $("sl-controls").innerHTML = panel(); Site.numberBoxes($("sl-controls")); wireDrop(); sync(); later(keep); };
+  const redo = (keep) => { const strip = () => el.querySelector(".shape-grid"), at = strip() ? strip().scrollLeft : 0; $("sl-controls").innerHTML = panel(); if (strip()) strip().scrollLeft = at; Site.numberBoxes($("sl-controls")); wireDrop(); sync(); later(keep); };
   const pickModel = (swap) => { const i = document.createElement("input"); i.type = "file"; i.accept = ".stl,.obj,.glb"; i.onchange = () => openModel(i.files[0], typeof swap === "number" ? swap : -1); i.click(); };
   function wireDrop() {
     const d = $("sl-drop"); if (!d) return; d.addEventListener("click", () => pickModel()); d.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickModel(); } });
@@ -596,7 +612,9 @@
     c.addEventListener("input", (e) => { if ("name" in e.target.dataset) S.items[+e.target.dataset.i].name = e.target.value; });
     c.addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
-      if (d.sample) { b.disabled = true; Site.loadScript("skull.js").then(() => { useModel(unpack(window.SKULL_SAMPLE), "Skull", null, "z"); if (el) redo(true); }).catch((err) => { b.disabled = false; const n = $("sl-model-note"); if (n) n.textContent = err.message || "The sample couldn't load. Try your own model."; }); }
+      if (d.sample) { if (b.dataset.busy) return; b.dataset.busy = 1; b.style.opacity = 0.5; preset(d.sample).catch((err) => { delete b.dataset.busy; b.style.opacity = ""; const n = $("sl-model-note"); if (n) n.textContent = err.message || "That shape couldn't load. Please try again."; }); }
+      else if (d.addshape) { S.addShape = !S.addShape; redo(true); }
+      else if (d.flip) { const m = S.models[+d.flip], t = m.tri = m.tri.slice(); for (let i = 0; i < t.length; i += 3) t[i] = -t[i]; scan(m); later(true); }
       else if (d.mode2) setMode(d.mode2);
       else if (d.net) { netTool(d.net); later(true); drawPlan(); }
       else if (d.open) { if (S.open === d.open) { S.open = ""; const c2 = b.closest("[data-card]"); c2.querySelector(".sl-body").hidden = true; b.setAttribute("aria-expanded", false); } else pickCard(d.open); }
