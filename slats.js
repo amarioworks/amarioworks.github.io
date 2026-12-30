@@ -38,7 +38,8 @@
   S.items[0].auto = true; S.open = "i0";
   // a hand-shaped wall: a net of depths, floor to ceiling (rows) and left to right (columns), 0 = shallowest, 1 = deepest
   const ROWS = 9, COLS = 13; S.net = Array.from({ length: ROWS }, () => Array(COLS).fill(0.5));
-  S.mode = "3d"; S.at = { top: -1, side: -1 };          // which height (or place across) the top and side views edit; -1 = the whole wall
+  S.mode = "3d"; S.at = { top: -1, side: -1 }; S.planEdit = "shapes";      // top and side view: drag the 3D shapes, or the dots of the waves
+           // which height (or place across) the top and side views edit; -1 = the whole wall
   let el = null, R = {}, ro = null, timer = 0, stats = null, drag = null;
 
   /* ---------- 3D models: read the file, look at it from the front, keep how far each spot sticks out ---------- */
@@ -157,6 +158,7 @@
     return clamp(0.5 + 0.29 * Math.sin(TAU * v / L + ph + 1.3 * Math.sin(TAU * u / (L * 1.7))) + 0.21 * Math.sin(TAU * u / (L * 1.25) - ph * 0.6 + 0.8 * Math.cos(TAU * v / (L * 2.1))), 0, 1);
   }
   const reach = (it) => (it.mode === "cut" ? S.clear : 0);
+  const seat = (m) => S.pattern === "flat" ? S.max : S.min + (S.max - S.min) * field(clamp(m.x, 0, S.W), clamp(m.y, 0, S.H));      // the slat depth a 3D shape starts from
   function depthAt(x, y) {
     let f = field(x, y);
     if (S.pattern !== "flat") for (const it of S.items) {      // settle down toward every item so nothing sticks out in front of it
@@ -164,7 +166,7 @@
       f *= S.calm > 0 ? smooth(d / S.calm) : d > 0 ? 1 : 0;
     }
     let d = S.min + (S.max - S.min) * f, up = 0;
-    for (const m of S.models) { const c = modelAt(m, x, y, m.C); if (c <= 0.001) continue; const ref = S.pattern === "flat" ? S.max : S.min + (S.max - S.min) * field(clamp(m.x, 0, S.W), clamp(m.y, 0, S.H)); d = d * (1 - c) + ref * c; up = Math.max(up, m.depth * modelAt(m, x, y, m.E)); }
+    for (const m of S.models) { const c = modelAt(m, x, y, m.C); if (c <= 0.001) continue; const ref = seat(m); d = d * (1 - c) + ref * c; up = Math.max(up, m.depth * modelAt(m, x, y, m.E)); }
     d += up;
     return d;
   }
@@ -290,7 +292,7 @@
   function view(k, quiet) {
     R.view = k; const a = R.cam.aspect || 1.3, need = Math.max(S.H * 1.34, S.W * (k === "side" ? 0.8 : 1.2) / a);
     [R.yaw, R.pitch] = { angle: [-0.62, 0.09], front: [0, 0], side: [-1.22, 0.05] }[k]; R.dist = need / 2 / Math.tan(15 * Math.PI / 180) + 8; R.tgt.set(S.W / 2, S.H * 0.49, 2);
-    el.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === k)); if (!quiet) draw();
+    if (!quiet) draw();
   }
   const later = (keep = true, ms = 30) => { clearTimeout(timer); timer = setTimeout(() => rebuild(keep), ms); };
   function attach() {
@@ -536,7 +538,7 @@
       <div><h3><i>2</i>What's on the wall?</h3>
         <div style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
         <label class="fld" style="margin-top:12px"><select data-adds aria-label="Add something on the wall"><option value="">+ Add a TV, window, door…</option>${Object.entries(ITEMS).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select></label>
-        ${S.items.length ? `<p class="tool-note" style="margin:10px 0 0">Tap “Move” on the preview to drag it.</p>` : ""}</div>
+        ${S.items.length ? `<p class="tool-note" style="margin:10px 0 0">Tap <b>Front</b> on the preview to drag it into place or resize it.</p>` : ""}</div>
       <div><h3><i>3</i>Shape</h3><div class="chips">${Object.entries(PATTERNS).map(([k, t]) => chip("pattern", k, t.label, k === S.pattern)).join("")}</div>
         ${S.pattern === "custom" ? `<div class="chips" style="margin-top:12px"><button type="button" class="chip" data-net="smooth">Smooth it</button><button type="button" class="chip" data-net="flat">Flatten it</button><button type="button" class="chip" data-net="mirror">Mirror left to right</button></div>` : ""}
         <div class="sl-two" style="margin:14px 0 12px">${main.map((k) => num(k, ...PARAMS[k])).join("")}${num("max", S.pattern === "flat" ? "Slat depth (in)" : "Deepest (in)", 0.75, 16, 0.25)}</div>
@@ -576,52 +578,127 @@
     S.mode = k; if (!el) return; el.querySelectorAll("#sl-view [data-mode2]").forEach((b) => b.classList.toggle("on", b.dataset.mode2 === k)); $("sl-plan").hidden = k === "3d"; $("sl-view").classList.toggle("planning", k !== "3d"); $("sl-tools").hidden = k !== "3d";
     if (k === "3d") { rebuild(true); return; } drawPlan(); if (innerWidth < 960) $("sl-view").scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
-  let plan = null;
+  let plan = null, move = null;      // move: what is being dragged in the front, top or side view
+  const parts = () => [...S.items.map((q, i) => ({ q, k: "i" + i })), ...S.models.map((q, i) => ({ q, k: "m" + i, m: true }))];
+  const picked = () => parts().find((a) => a.k === S.open) || (S.models.length ? { q: S.models[S.models.length - 1], k: "m" + (S.models.length - 1), m: true } : parts()[0]);
+  const shaping = () => S.mode !== "front" && S.models.length > 0 && S.planEdit === "shapes";
+  const nameOf = (a) => a.m ? a.q.name : a.q.name || ITEMS[a.q.type].label;
+  const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  function picture(m) {      // a shaded picture of a 3D shape seen from the front, made once per shape
+    const tone = FINISH[S.finish].color; if (m._pic && m._pic.E === m.E && m._pic.tone === tone) return m._pic.url;
+    const { E, C, gw, gh } = m, c = document.createElement("canvas"); c.width = gw; c.height = gh; const x = c.getContext("2d"), im = x.createImageData(gw, gh), t = rgb(tone), k = m.gn * Math.max(0.12, Math.min(0.5, m.scan.deep * 0.5));
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { const q = j * gw + i, o = ((gh - 1 - j) * gw + i) * 4, dx = (E[q + (i < gw - 1 ? 1 : 0)] - E[q - (i ? 1 : 0)]) * k / 2, dy = (E[q + (j < gh - 1 ? gw : 0)] - E[q - (j ? gw : 0)]) * k / 2, l = Math.max(0, (dx * 0.5 - dy * 0.62 + 0.6) / Math.hypot(dx, dy, 1)) * 1.25 + 0.3; for (let n = 0; n < 3; n++) im.data[o + n] = Math.min(255, t[n] * l); im.data[o + 3] = clamp((C[q] - 0.35) / 0.25, 0, 1) * 255; }
+    x.putImageData(im, 0, 0); m._pic = { E, tone, url: c.toDataURL() }; return m._pic.url;
+  }
+  function outlineOf(m, top) {      // how far a shape sticks out as seen from above or from the side, 0 to 1
+    if (!m._out || m._out.E !== m.E) { const a = new Float32Array(m.gw), b = new Float32Array(m.gh); for (let j = 0; j < m.gh; j++) for (let i = 0; i < m.gw; i++) { const v = m.E[j * m.gw + i]; if (v > a[i]) a[i] = v; if (v > b[j]) b[j] = v; } m._out = { E: m.E, a, b, max: Math.max(...a) || 1 }; } return top ? m._out.a : m._out.b;
+  }
+  let waves = null;
+  function backdrop() {      // the waves behind everything, as light and dark
+    const key = JSON.stringify([S.pattern, S.W, S.H, S.L, S.C, S.swing, S.angle, S.shift, S.cx, S.cy, S.min, S.max, S.finish, S.pattern === "custom" && S.net]); if (waves && waves.key === key) return waves.url;
+    const w = 96, h = Math.max(8, Math.round(96 * S.H / S.W)), c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"), im = x.createImageData(w, h), t = rgb(FINISH[S.finish].color), F = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) F.push(field((i + 0.5) / w * S.W, S.H - (j + 0.5) / h * S.H) * (S.max - S.min));
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = j * w + i, k = w / S.W / 2, dx = (F[q + (i < w - 1 ? 1 : 0)] - F[q - (i ? 1 : 0)]) * k, dy = (F[q - (j ? w : 0)] - F[q + (j < h - 1 ? w : 0)]) * k, l = Math.max(0, (dx * 0.5 - dy * 0.62 + 0.6) / Math.hypot(dx, dy, 1)) * 1.1 + 0.34; for (let n = 0; n < 3; n++) im.data[q * 4 + n] = Math.min(255, t[n] * l); im.data[q * 4 + 3] = 255; }
+    x.putImageData(im, 0, 0); waves = { key, url: c.toDataURL() }; return waves.url;
+  }
+  function drawFront(P, w, h) {      // the wall straight on: drag to move, pull a corner to resize
+    const m = { l: 30, r: 30, t: 72, b: 52 }, s = Math.min((w - m.l - m.r) / S.W, (h - m.t - m.b) / S.H), x0 = (w - S.W * s) / 2, y1 = m.t + ((h - m.t - m.b) - S.H * s) / 2 + S.H * s, X = (v) => x0 + v * s, Y = (v) => y1 - v * s, f1 = (v) => v.toFixed(1), v = S.dir === "v", pitch = (S.t + S.gap) * s, sel = picked(); let o = "";
+    o += `<defs><pattern id="sl-lines" width="${f1(v ? pitch : 8)}" height="${f1(v ? 8 : pitch)}" patternUnits="userSpaceOnUse" x="${f1(X(0))}" y="${f1(Y(S.H))}"><rect width="${f1(v ? S.gap * s : 8)}" height="${f1(v ? 8 : S.gap * s)}" fill="#000" opacity=".3"/></pattern><clipPath id="sl-clip"><rect x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}"/></clipPath></defs>`;
+    o += `<g clip-path="url(#sl-clip)"><image href="${backdrop()}" x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}" preserveAspectRatio="none"/>`;
+    for (const q of S.models) { const a = q.w / q.gn, W = q.gw * a, H = q.gh * a; o += `<image href="${picture(q)}" x="${f1(X(q.x - W / 2))}" y="${f1(Y(q.y + H / 2))}" width="${f1(W * s)}" height="${f1(H * s)}" preserveAspectRatio="none"/>`; }
+    o += `<rect x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}" fill="url(#sl-lines)"/></g><path class="gl" d="M${f1(X(0) - 14)} ${f1(Y(0))}H${f1(X(S.W) + 14)}"/><rect x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}" fill="none" stroke="var(--muted)"/>`;
+    for (const it of S.items) { const a = X(it.x), b = Y(it.y + it.h), W = it.w * s, H = it.h * s; o += `<rect class="it" x="${f1(a)}" y="${f1(b)}" width="${f1(W)}" height="${f1(H)}" rx="2"/>`; if (W > 34 && H > 16) o += `<text class="lab" x="${f1(a + W / 2)}" y="${f1(b + H / 2 + 4)}" text-anchor="middle">${esc(it.name || ITEMS[it.type].label)}</text>`; }
+    P._front = { s, x0, y1, grips: [] };
+    if (sel) {
+      const [bx, by, bw, bh] = box4(sel.q), a = X(bx), b = Y(by + bh), W = bw * s, H = bh * s, on = move && move.k === sel.k; if (on && move.snap) { if (move.snap[0]) o += `<path class="sn" d="M${f1(X(S.W / 2))} ${f1(Y(S.H))}V${f1(Y(0))}"/>`; if (move.snap[1]) o += `<path class="sn" d="M${f1(X(0))} ${f1(Y(S.H / 2))}H${f1(X(S.W))}"/>`; }
+      o += `<rect class="pk" x="${f1(a - 4)}" y="${f1(b - 4)}" width="${f1(W + 8)}" height="${f1(H + 8)}"/>`;
+      for (const [i, j] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { const gx = i ? a + W + 4 : a - 4, gy = j ? b - 4 : b + H + 4; P._front.grips.push([gx, gy, i, j]); o += `<rect class="gr" x="${f1(gx - 7)}" y="${f1(gy - 7)}" width="14" height="14" rx="3"/>`; }
+      const tip = on && move.grip ? `${inch(r1(bw))} × ${inch(r1(bh))}` : on ? `${inch(r1(bx))} from left, ${inch(r1(by))} up` : `${nameOf(sel)}: ${inch(r1(bw))} × ${inch(r1(bh))}`, up = b - 18 > m.t - 14, tw = tip.length * 7.4 + 18, tx = clamp(a + W / 2, tw / 2 + 4, w - tw / 2 - 4), ty = up ? b - 20 : Math.min(h - 40, b + H + 26); o += `<rect class="tb" x="${f1(tx - tw / 2)}" y="${f1(ty - 14)}" width="${f1(tw)}" height="21" rx="10"/><text class="tt" x="${f1(tx)}" y="${f1(ty + 1)}" text-anchor="middle">${esc(tip)}</text>`;
+    }
+    P.innerHTML = `<svg width="${w}" height="${h}" role="img" aria-label="The wall seen from the front">${o}</svg><p class="sl-hint">${sel ? "Drag to move. Pull a corner to resize." : "Add a TV, window or 3D shape to place it here."}</p>`;
+  }
   function drawPlan() {
-    const P = $("sl-plan"); if (!P || S.mode === "3d") return; const top = S.mode === "top", w = P.clientWidth, h = P.clientHeight; if (!w) return;
-    const at = S.at[S.mode], pos = at < 0 ? 0.5 : at, along = top ? S.W : S.H, n = top ? COLS : ROWS, f1 = (v) => v.toFixed(1), rowC = "var(--accent)";
+    const P = $("sl-plan"); if (!P || S.mode === "3d") return; if (S.mode === "front") { if (P.clientWidth) drawFront(P, P.clientWidth, P.clientHeight); return; } const top = S.mode === "top", w = P.clientWidth, h = P.clientHeight; if (!w) return;
+    const sh = shaping(), sel = sh && picked(), at = S.at[S.mode], pos = sh ? clamp(sel.m ? (top ? sel.q.y / S.H : sel.q.x / S.W) : (top ? (sel.q.y + sel.q.h / 2) / S.H : (sel.q.x + sel.q.w / 2) / S.W), 0, 1) : at < 0 ? 0.5 : at, along = top ? S.W : S.H, n = top ? COLS : ROWS, f1 = (v) => v.toFixed(1), rowC = "var(--accent)";
     const dep = (s) => top ? depthAt(s, pos * S.H) : depthAt(pos * S.W, s), base = (i) => { const u = i / (n - 1); return deepOf(S.pattern === "custom" ? (top ? curve(S.net.map((r) => r[i]), pos) : curve(S.net[i], pos)) : field(top ? u * S.W : pos * S.W, top ? pos * S.H : u * S.H)); };
-    let deep = S.max; for (let i = 0; i <= 80; i++) deep = Math.max(deep, dep(i / 80 * along)); const lim = Math.max(8, deep * 1.25);
+    let deep = S.max; for (let i = 0; i <= 80; i++) deep = Math.max(deep, dep(i / 80 * along)); if (sh) for (const q of S.models) deep = Math.max(deep, seat(q) + q.depth); const lim = move && move.lim ? move.lim : sh ? Math.max(deep * 1.35, deep + 5) : Math.max(8, deep * 1.25);
     const m = top ? { l: 34, r: 34, t: 132, b: 74 } : { l: 70, r: 26, t: 108, b: 74 }, sA = top ? (w - m.l - m.r) / along : (h - m.t - m.b) / along, sD = Math.min(top ? (h - m.t - m.b) / lim : (w - m.l - m.r) / lim, sA * 9);
     const X = (s, d) => top ? m.l + s * sA : m.l + d * sD, Y = (s, d) => top ? m.t + d * sD : h - m.b - s * sA; let o = "";
     // depth lines
     const step = lim > 14 ? 4 : 2; for (let d = step; d <= lim; d += step) o += top ? `<path class="gl" d="M${m.l} ${f1(Y(0, d))}H${w - m.r}"/><text x="${m.l - 6}" y="${f1(Y(0, d) + 4)}" text-anchor="end">${d}″</text>` : `<path class="gl" d="M${f1(X(0, d))} ${m.t}V${h - m.b}"/><text x="${f1(X(0, d))}" y="${h - m.b + 17}" text-anchor="middle">${d}″</text>`;
     o += top ? `<rect class="wl" x="${m.l - 8}" y="${m.t - 12}" width="${w - m.l - m.r + 16}" height="12"/>` : `<rect class="wl" x="${m.l - 12}" y="${m.t - 6}" width="12" height="${h - m.t - m.b + 12}"/>`;
     // the other levels, faint, so the whole surface can be read
-    for (const [, v] of LEVELS[S.mode]) { if (v < 0 || v === pos) continue; let d = ""; for (let i = 0; i <= 60; i++) { const s = i / 60 * along, q = deepOf(top ? field(s, v * S.H) : field(v * S.W, s)); d += (i ? "L" : "M") + f1(X(s, q)) + " " + f1(Y(s, q)); } o += `<path class="gh" d="${d}"/>`; }
+    if (!sh) for (const [, v] of LEVELS[S.mode]) { if (v < 0 || v === pos) continue; let d = ""; for (let i = 0; i <= 60; i++) { const s = i / 60 * along, q = deepOf(top ? field(s, v * S.H) : field(v * S.W, s)); d += (i ? "L" : "M") + f1(X(s, q)) + " " + f1(Y(s, q)); } o += `<path class="gh" d="${d}"/>`; }
     // the slats themselves
     if (top === (S.dir === "v")) { const pitch = S.t + S.gap, k = Math.max(1, Math.floor((along + S.gap) / pitch)), s0 = (along - (k * pitch - S.gap)) / 2 + S.t / 2; for (let i = 0; i < k; i++) { const s = s0 + i * pitch, q = dep(s), a = Math.max(1, S.t * sA); if (S.items.some((it) => it.mode === "cut" && (top ? s > it.x - S.clear && s < it.x + it.w + S.clear && pos * S.H > it.y - S.clear && pos * S.H < it.y + it.h + S.clear : s > it.y - S.clear && s < it.y + it.h + S.clear && pos * S.W > it.x - S.clear && pos * S.W < it.x + it.w + S.clear))) continue; o += top ? `<rect class="sl" x="${f1(X(s) - a / 2)}" y="${m.t}" width="${f1(a)}" height="${f1(q * sD)}"/>` : `<rect class="sl" x="${m.l}" y="${f1(Y(s) - a / 2)}" width="${f1(q * sD)}" height="${f1(a)}"/>`; } }
     else { let d = `M${f1(X(0, 0))} ${f1(Y(0, 0))}`; for (let i = 0; i <= 160; i++) { const s = i / 160 * along, q = dep(s); d += `L${f1(X(s, q))} ${f1(Y(s, q))}`; } o += `<path class="sl" d="${d}L${f1(X(along, 0))} ${f1(Y(along, 0))}Z"/>`; }
     // what is on the wall, seen from here
     for (const it of S.items) { const a = top ? it.x : it.y, b = top ? it.w : it.h, hit = top ? pos * S.H >= it.y && pos * S.H <= it.y + it.h : pos * S.W >= it.x && pos * S.W <= it.x + it.w, d0 = it.mode === "flat" ? S.min : 0, d1 = d0 + ({ shelf: 9, cabinet: 15 }[it.type] || 1.8), x = Math.min(X(a, d0), X(a + b, d1)), y = Math.min(Y(a, d0), Y(a + b, d1)); o += `<rect class="it${hit ? "" : " off"}" x="${f1(x)}" y="${f1(y)}" width="${f1(Math.abs(X(a + b, d1) - X(a, d0)))}" height="${f1(Math.abs(Y(a + b, d1) - Y(a, d0)))}"/>`; if (hit) o += top ? `<text class="lab" x="${f1(X(a + b / 2, 0))}" y="${m.t + 13}" text-anchor="middle">${esc(it.name || ITEMS[it.type].label)}</text>` : `<text class="lab" x="${m.l + 5}" y="${f1(Y(a + b / 2, 0) + 4)}">${esc(it.name || ITEMS[it.type].label)}</text>`; }
     // the line to shape, and its dots
-    let d = ""; for (let i = 0; i <= 90; i++) { const s = i / 90 * along, q = deepOf(top ? field(s, pos * S.H) : field(pos * S.W, s)); d += (i ? "L" : "M") + f1(X(s, q)) + " " + f1(Y(s, q)); } o += `<path class="ln" d="${d}"/>`; const dots = [];
-    for (let i = 0; i < n; i++) { const s = i / (n - 1) * along, q = base(i), x = X(s, q), y = Y(s, q); dots.push([x, y]); o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${plan && plan.i === i ? 11 : 8}" class="${plan && plan.i === i ? "on" : ""}"/>`; if (plan && plan.i === i) o += `<text class="tip" x="${f1(clamp(x, 40, w - 40))}" y="${f1(top ? y + 28 : y - 16)}" text-anchor="middle">${inch(Math.round(q * 4) / 4)}</text>`; }
-    P.innerHTML = `<div class="sl-lv"><span>${top ? "Height" : "Place"}</span>${LEVELS[S.mode].map(([l, v]) => `<button type="button" data-lv="${v}" class="${v === at ? "on" : ""}">${l}</button>`).join("")}</div><svg width="${w}" height="${h}" role="img" aria-label="${top ? "The wall seen from above" : "The wall seen from the side"}">${o}${top ? `<text class="cap" x="${w / 2}" y="${m.t - 18}" text-anchor="middle">Wall, seen from above</text><text class="cap" x="${w / 2}" y="${h - m.b + 26}" text-anchor="middle">Room side</text>` : `<text x="${m.l - 18}" y="${m.t + 8}" text-anchor="end">Ceiling</text><text x="${m.l - 18}" y="${h - m.b}" text-anchor="end">Floor</text>`}</svg><p class="sl-hint">Drag the dots to shape ${at < 0 ? "the whole wall" : `this ${top ? "height" : "spot"}`}</p>`;
-    P._dots = dots; P._map = { top, sD, m, h };
+    if (sh) {      // every 3D shape as seen from here, with a handle for how far it sticks out
+      const got = []; for (const a of parts()) {
+        const q = a.q, on = a.k === sel.k; if (!a.m) { got.push({ ...a, from: top ? q.x : q.y, to: top ? q.x + q.w : q.y + q.h }); if (on) { const c = [X(top ? q.x : q.y, 0), Y(top ? q.x : q.y, 0), X(top ? q.x + q.w : q.y + q.h, 3), Y(top ? q.x + q.w : q.y + q.h, 3)]; o += `<rect class="pk" x="${f1(Math.min(c[0], c[2]))}" y="${f1(Math.min(c[1], c[3]))}" width="${f1(Math.abs(c[2] - c[0]))}" height="${f1(Math.abs(c[3] - c[1]))}"/>`; } continue; }
+        const O = outlineOf(q, top), n2 = O.length, k = q.w / q.gn, mid = top ? q.x : q.y, base2 = seat(q), max = base2 + q.depth * q._out.max, half = (top ? q.w : modelH(q)) / 2; let d2 = "", open2 = false;
+        for (let i = 0; i < n2; i += 2) { const u = mid + (i - n2 / 2) * k; if (Math.abs(u - mid) > half + k * 3) continue; const e = base2 + q.depth * O[i]; if (!open2) { d2 = `M${f1(X(u, base2))} ${f1(Y(u, base2))}`; open2 = true; } d2 += `L${f1(X(u, e))} ${f1(Y(u, e))}`; }
+        o += `<path class="sp${on ? " on" : ""}" d="${d2}Z"/>`; got.push({ ...a, from: mid - half, to: mid + half, max });
+        if (on) { const gx = X(mid, max), gy = Y(mid, max), now = move && move.k === a.k, t = now && !move.depth ? `${inch(r1(mid))} ${top ? "from left" : "from floor"}` : `${now ? "" : a.q.name + ": "}sticks out ${inch(r1(q.depth))}`, tw = t.length * 7.4 + 18; o += top ? `<path class="sn" d="M${f1(X(mid - half, max))} ${f1(gy)}H${f1(X(mid + half, max))}"/>` : `<path class="sn" d="M${f1(gx)} ${f1(Y(mid - half, max))}V${f1(Y(mid + half, max))}"/>`; got.grip = [gx, gy]; const tx = clamp(top ? gx : gx - 10, tw / 2 + 4, w - tw / 2 - 4), ty = top ? Math.min(gy + 32, h - 34) : clamp(gy - 26, m.t - 8, h - 60); got.over = `<circle cx="${f1(gx)}" cy="${f1(gy)}" r="${now && move.depth ? 12 : 10}" class="${now && move.depth ? "on" : ""}"/><rect class="tb" x="${f1(tx - tw / 2)}" y="${f1(ty - 14)}" width="${f1(tw)}" height="21" rx="10"/><text class="tt" x="${f1(tx)}" y="${f1(ty + 1)}" text-anchor="middle">${esc(t)}</text>`; }
+      }
+      o += got.over || ""; P._got = got;
+    }
+    let d = ""; if (!sh) for (let i = 0; i <= 90; i++) { const s = i / 90 * along, q = deepOf(top ? field(s, pos * S.H) : field(pos * S.W, s)); d += (i ? "L" : "M") + f1(X(s, q)) + " " + f1(Y(s, q)); } if (!sh) o += `<path class="ln" d="${d}"/>`; const dots = [];
+    if (!sh) for (let i = 0; i < n; i++) { const s = i / (n - 1) * along, q = base(i), x = X(s, q), y = Y(s, q); dots.push([x, y]); o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${plan && plan.i === i ? 11 : 8}" class="${plan && plan.i === i ? "on" : ""}"/>`; if (plan && plan.i === i) o += `<text class="tip" x="${f1(clamp(x, 40, w - 40))}" y="${f1(top ? y + 28 : y - 16)}" text-anchor="middle">${inch(Math.round(q * 4) / 4)}</text>`; }
+    P.innerHTML = `<div class="sl-lv">${S.models.length ? `<button type="button" data-pe="shapes" class="${sh ? "on" : ""}">3D shapes</button><button type="button" data-pe="waves" class="${sh ? "" : "on"}" style="margin-right:8px">Waves</button>` : ""}${sh ? "" : `<span>${top ? "Height" : "Place"}</span>` + LEVELS[S.mode].map(([l, v]) => `<button type="button" data-lv="${v}" class="${v === at ? "on" : ""}">${l}</button>`).join("")}</div><svg width="${w}" height="${h}" role="img" aria-label="${top ? "The wall seen from above" : "The wall seen from the side"}">${o}${top ? `<text class="cap" x="${w / 2}" y="${m.t - 18}" text-anchor="middle">Wall, seen from above</text><text class="cap" x="${w / 2}" y="${h - m.b + 26}" text-anchor="middle">Room side</text>` : `<text x="${m.l - 18}" y="${m.t + 8}" text-anchor="end">Ceiling</text><text x="${m.l - 18}" y="${h - m.b}" text-anchor="end">Floor</text>`}</svg><p class="sl-hint">${sh ? `Drag a shape to move it. Pull its dot ${top ? "up or down" : "left or right"} to change how far it sticks out.` : `Drag the dots to shape ${at < 0 ? "the whole wall" : `this ${top ? "height" : "spot"}`}`}</p>`;
+    P._dots = dots; P._map = { top, sD, sA, lim, m, h };
+  }
+  const nearest = (v) => Math.round(v * 2) / 2;
+  function grabFront(P, x, y, e) {      // a corner of the picked thing, or whatever is under the finger
+    const { s, x0, y1, grips } = P._front, ux = (v) => (v - x0) / s, uy = (v) => (y1 - v) / s, sel = picked(), id = e.pointerId; if (!sel) return null;
+    const g = grips.map((q) => [Math.hypot(q[0] - x, q[1] - y), q]).sort((a, b) => a[0] - b[0])[0], bs = box4(sel.q), small = Math.min(bs[2], bs[3]) * s;
+    if (g && g[0] < clamp(small / 2.2, 13, 26)) {
+      const [, [gx, gy, i, j]] = g, q = sel.q, [bx, by, bw, bh] = bs, ax = i ? bx : bx + bw, ay = j ? by : by + bh, ox = x - (i ? gx - 4 : gx + 4), oy = y - (j ? gy + 4 : gy - 4), M = { k: sel.k, id, grip: true };      // the opposite corner stays put
+      M.to = (cx, cy) => {
+        const dx = Math.max(1, i ? ux(cx - ox) - ax : ax - ux(cx - ox)), dy = Math.max(1, j ? uy(cy - oy) - ay : ay - uy(cy - oy)); M.did = true; q.auto = false;
+        if (sel.m) { const ar = q.scan.ar, wide = clamp(nearest((dx + dy * ar) / (1 + ar * ar)), 4, Math.max(8, S.W * 1.5)); q.w = wide; q.x = r1(clamp(ax + (i ? 1 : -1) * wide / 2, 0, S.W)); q.y = r1(clamp(ay + (j ? 1 : -1) * wide * ar / 2, 0, S.H)); return; }
+        let W, H; if (q.type === "tv" && q.size) { const d = (dx * 0.8716 + dy * 0.4903); q.size = TVS.reduce((a, t) => { const fits = t * 0.8716 <= S.W && t * 0.4903 <= S.H; return fits && Math.abs(t - d) < Math.abs(a - d) ? t : a; }, TVS[0]); W = q.size * 0.8716; H = q.size * 0.4903; } else { W = nearest(Math.min(dx, i ? S.W - ax : ax)); H = nearest(Math.min(dy, j ? S.H - ay : ay)); }
+        q.w = Math.max(1, r1(W)); q.h = Math.max(1, r1(H)); q.x = r1(i ? ax : ax - q.w); q.y = r1(j ? ay : ay - q.h); fit(q);
+      }; return M;
+    }
+    const wx = ux(x), wy = uy(y), inside = (a) => { const [bx, by, bw, bh] = box4(a.q), z = 6 / s; return wx > bx - z && wx < bx + bw + z && wy > by - z && wy < by + bh + z; }, all = parts().filter(inside).sort((a, b) => a.q.w * (a.m ? modelH(a.q) : a.q.h) - b.q.w * (b.m ? modelH(b.q) : b.q.h)), hit = all[0]; if (!hit) return null;      // the smallest thing wins, so nothing gets stuck behind a bigger one
+    const q = hit.q, dx = wx - q.x, dy = wy - q.y, M = { k: hit.k, id, from: [x, y] };
+    M.to = (cx, cy) => {
+      if (!M.did && Math.hypot(cx - x, cy - y) < 4) return; M.did = true; q.auto = false; const wd = hit.m ? 0 : q.w, ht = hit.m ? 0 : q.h; let nx = clamp(nearest(ux(cx) - dx), 0, Math.max(0, S.W - wd)), ny = clamp(nearest(uy(cy) - dy), 0, Math.max(0, S.H - ht)); const near = 7 / s;
+      M.snap = [Math.abs(nx + wd / 2 - S.W / 2) < near, Math.abs(ny + ht / 2 - S.H / 2) < near]; if (M.snap[0]) nx = (S.W - wd) / 2; if (M.snap[1]) ny = (S.H - ht) / 2; q.x = r1(nx); q.y = r1(ny);
+    }; return M;
+  }
+  function grabPlan(P, x, y, e) {      // top or side view: along the wall moves it, the dot sets how far it sticks out
+    const { top, sD, sA, lim, m, h } = P._map, got = P._got, id = e.pointerId, along = (a, b) => top ? (a - m.l) / sA : (h - m.b - b) / sA, out = (a, b) => (top ? b - m.t : a - m.l) / sD, sel = picked();
+    if (sel && sel.m && got.grip && Math.hypot(got.grip[0] - x, got.grip[1] - y) < 26) { const q = sel.q, top1 = outlineOf(q, top) && q._out.max, M = { k: sel.k, id, depth: true, lim }, off = out(x, y) - (seat(q) + q.depth * top1); M.to = (a, b) => { M.did = true; q.auto = false; q.depth = clamp(Math.round((out(a, b) - off - seat(q)) / top1 * 4) / 4, 0.5, 24); }; return M; }
+    const u = along(x, y), all = got.filter((a) => u > a.from - 5 / sA && u < a.to + 5 / sA && (!a.m || out(x, y) < a.max + 14 / sD)).sort((a, b) => (b.k === S.open) - (a.k === S.open) || (b.m ? 1 : 0) - (a.m ? 1 : 0) || Math.abs((a.from + a.to) / 2 - u) - Math.abs((b.from + b.to) / 2 - u)), hit = all[0]; if (!hit) return null;
+    const q = hit.q, ax = top ? "x" : "y", all1 = top ? S.W : S.H, size = hit.m ? 0 : top ? q.w : q.h, off = u - q[ax], M = { k: hit.k, id, lim };
+    M.to = (a, b) => { if (!M.did && Math.hypot(a - x, b - y) < 4) return; M.did = true; q.auto = false; let n = clamp(nearest(along(a, b) - off), 0, Math.max(0, all1 - size)); if (Math.abs(n + size / 2 - all1 / 2) < 6 / sA) n = (all1 - size) / 2; q[ax] = r1(n); }; return M;
   }
   function wirePlan() {
     const P = $("sl-plan"); new ResizeObserver(() => { if (P.isConnected) drawPlan(); }).observe(P);
-    P.addEventListener("click", (e) => { const b = e.target.closest("[data-lv]"); if (b) { S.at[S.mode] = +b.dataset.lv; drawPlan(); } });
+    P.addEventListener("click", (e) => { const t = e.target.closest("[data-pe]"); if (t) { S.planEdit = t.dataset.pe; drawPlan(); return; } const b = e.target.closest("[data-lv]"); if (b) { S.at[S.mode] = +b.dataset.lv; drawPlan(); } });
     P.addEventListener("pointerdown", (e) => {
-      e.stopPropagation(); if (e.target.closest("button")) return; const b = P.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, top = P._map.top; let bi = -1, bd = 1e9;
+      e.stopPropagation(); if (e.target.closest("button") || move || plan) return; const b = P.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; if (S.mode === "front" || shaping()) { if ((move = S.mode === "front" ? grabFront(P, x, y, e) : grabPlan(P, x, y, e))) { e.preventDefault(); P.setPointerCapture(e.pointerId); pickCard(move.k); drawPlan(); } return; } const top = P._map.top; let bi = -1, bd = 1e9;
       P._dots.forEach(([a, c], i) => { const d = top ? Math.abs(a - x) + Math.abs(c - y) * 0.35 : Math.abs(c - y) + Math.abs(a - x) * 0.35; if (d < bd) { bd = d; bi = i; } }); if (bd > 60) return;
       e.preventDefault(); P.setPointerCapture(e.pointerId); const was = S.pattern; toNet(); S.pattern = "custom"; S.touched = true; plan = { i: bi, grab: (top ? y - P._dots[bi][1] : x - P._dots[bi][0]), fresh: was !== "custom", sD: P._map.sD }; drawPlan();
     });
     P.addEventListener("pointermove", (e) => {
+      if (move) { if (e.pointerId !== move.id) return; const b = P.getBoundingClientRect(); move.to(e.clientX - b.left, e.clientY - b.top); if (!move.raf) move.raf = requestAnimationFrame(() => { if (!move) return; move.raf = 0; sync(); drawPlan(); }); return; }
       if (!plan) return; const b = P.getBoundingClientRect(), { top, m } = P._map, i = plan.i, v = S.at[S.mode], pos = v < 0 ? 0.5 : v, want = clamp(((top ? e.clientY - b.top - m.t : e.clientX - b.left - m.l) - plan.grab) / P._map.sD, 0.75, 16);
       const now = deepOf(top ? curve(S.net.map((r) => r[i]), pos) : curve(S.net[i], pos)), dd = want - now; if (Math.abs(dd) < 0.01) return;
       const wt = (q) => v < 0 ? 1 : Math.exp(-(((q - v) / 0.15) ** 2)), cells = top ? S.net.map((r, k) => [k, i, wt(k / (ROWS - 1))]) : S.net[i].map((_, k) => [i, k, wt(k / (COLS - 1))]), D = cells.map(([r, c, k]) => deepOf(S.net[r][c]) + dd * k); room(Math.min(...D), Math.max(...D));
       cells.forEach(([r, c], k) => { S.net[r][c] = clamp((D[k] - S.min) / (S.max - S.min || 1), 0, 1); }); if (!plan.raf) { plan.raf = requestAnimationFrame(() => { if (plan) plan.raf = 0; drawPlan(); }); }
     });
-    const up = () => { if (!plan) return; plan = null; redo(true); drawPlan(); }; P.addEventListener("pointerup", up); P.addEventListener("pointercancel", up); P.addEventListener("wheel", (e) => e.stopPropagation());
+    const up = (e) => { if (move) { if (e.pointerId !== move.id) return; const did = move.did; move = null; if (did) redo(true); drawPlan(); return; } if (!plan) return; plan = null; redo(true); drawPlan(); }; P.addEventListener("pointerup", up); P.addEventListener("pointercancel", up); P.addEventListener("wheel", (e) => e.stopPropagation());
   }
   function render() {
     const f = S.form;
     el.innerHTML = `<div class="carve"><div class="carve-stage"><div class="viewer" id="sl-view">
         <div class="sl-plan" id="sl-plan" hidden></div>
-        <div class="view-tabs" role="group" aria-label="View">${[["3d", "3D"], ["top", "Top view"], ["side", "Side view"]].map(([k, l]) => `<button type="button" data-mode2="${k}">${l}</button>`).join("")}</div>
-        <div class="viewer-tools" id="sl-tools"><span class="pill views">${[["angle", "Angle"], ["front", "Front"], ["side", "Side"]].map(([k, l]) => `<button type="button" data-view="${k}">${l}</button>`).join("")}</span><span class="pill views" role="group" aria-label="What dragging does"><button type="button" data-grab="turn" title="Drag to turn the wall">Turn</button><button type="button" data-grab="move" title="Drag the TV, shelves and 3D shapes to move them">Move</button></span></div></div></div>
+        <div class="view-tabs" role="group" aria-label="View">${[["3d", "3D"], ["front", "Front"], ["top", "Top"], ["side", "Side"]].map(([k, l]) => `<button type="button" data-mode2="${k}">${l}</button>`).join("")}</div>
+        <div class="viewer-tools" id="sl-tools"><span class="pill views"><button type="button" data-view="angle" title="Turn the wall back to where it started">Reset view</button></span><span class="pill views" role="group" aria-label="What dragging does"><button type="button" data-grab="turn" title="Drag to turn the wall">Turn</button><button type="button" data-grab="move" title="Drag the TV, shelves and 3D shapes to move them">Move</button></span></div></div></div>
       <div class="panel"><div id="sl-controls" style="display:grid;gap:22px">${panel()}</div>${Site.more("sl-sum", "Check your choices", `<div class="summary" id="sl-summary"></div>`)}
         <div><h3><i>5</i>Send it to us</h3><div style="display:grid;gap:12px">
           <div class="row2"><label class="fld">Name *<input id="sl-name" autocomplete="name" value="${esc(f.name)}"></label><label class="fld">Phone<input id="sl-phone" type="tel" autocomplete="tel" value="${esc(f.phone)}"></label></div>
@@ -670,7 +747,7 @@
       else if (d.del) { (d.del[0] === "m" ? S.models : S.items).splice(+d.del.slice(1), 1); S.open = ""; S.modelNote = ""; redo(true); }
       else if (d.mid) { const it = S.items[+d.mid]; it.x = r1((S.W - it.w) / 2); redo(true); }
       else if (d.g && d.g.startsWith("mode")) { S.items[+d.g.slice(4)].mode = d.k; redo(true); }
-      else if (d.g) { if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); if (d.g === "pattern" && d.k === "custom") setMode("top"); drawPlan(); }
+      else if (d.g) { if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); if (d.g === "pattern" && d.k === "custom") { S.planEdit = "waves"; setMode("top"); } drawPlan(); }
     });
     wirePlan(); setMode(S.mode);
   }

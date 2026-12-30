@@ -857,3 +857,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .chips.font-all { max-height: 300px; overflow-y: auto; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
 .shape-grid img { width: 72px; height: 72px; object-fit: contain; display: block; margin: 0 auto; }
 .panel .shape-grid { grid-template-rows: auto auto; grid-auto-columns: 90px; }
+.sl-plan .pk { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
+.sl-plan .gr { fill: var(--card); stroke: var(--accent); stroke-width: 3; cursor: nwse-resize; }
+.sl-plan .sn { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 4; fill: none; }
+.sl-plan .tb { fill: var(--card); stroke: var(--line-2); } .sl-plan .tt { fill: var(--ink); text-transform: none; }
+.sl-plan .sp { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-opacity: .5; cursor: grab; } .sl-plan .sp.on { fill-opacity: .34; stroke-opacity: 1; stroke-width: 2; }
