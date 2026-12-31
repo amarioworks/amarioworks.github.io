@@ -31,11 +31,10 @@
   const S = {
     W: 120, H: 96, dir: "v", t: 0.75, gap: 0.75, min: 1.5, max: 6, pattern: "waves", L: 80, C: 150, swing: 40, angle: 0, shift: 20, cx: 50, cy: 50, calm: 14, clear: 1, fill: "none", setback: 0.5,
     finish: "oak", back: "black",
-    items: [{ type: "tv", size: 65, ...tvDims(65), x: 0, y: 40, mode: "cut", name: "" }], form: { name: "", email: "", phone: "", notes: "" },
+    items: [], form: { name: "", email: "", phone: "", notes: "" },
   };
-  S.items[0].x = r1((S.W - S.items[0].w) / 2);
   S.models = [];                     // imported 3D shapes: { name, tri, w, x, y, depth, sink, soft, yaw, pitch, roll, up }
-  S.items[0].auto = true; S.open = "i0";
+  S.open = "";
   // a hand-shaped wall: a net of depths, floor to ceiling (rows) and left to right (columns), 0 = shallowest, 1 = deepest
   const ROWS = 9, COLS = 13; S.net = Array.from({ length: ROWS }, () => Array(COLS).fill(0.5));
   S.mode = "3d"; S.at = { top: -1, side: -1 }; S.planEdit = "shapes";      // top and side view: drag the 3D shapes, or the dots of the waves
@@ -527,7 +526,7 @@
     return `
       <div><h3><i>1</i>Wall size</h3><div class="sl-two">${num("W", "Width (in)", 24, 360, 1)}${num("H", "Height (in)", 24, 144, 1)}</div>
         <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div></div>
-      <div><h3><i>2</i>What's on the wall?</h3>
+      <div><h3><i>2</i>What's on the wall? (optional)</h3>
         <div style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
         <label class="fld" style="margin-top:12px"><select data-adds aria-label="Add something on the wall"><option value="">+ Add a TV, window, door…</option>${Object.entries(ITEMS).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select></label>
         ${S.items.length ? `<p class="tool-note" style="margin:10px 0 0">Tap <b>Front</b> on the preview to drag it into place or resize it.</p>` : ""}</div>

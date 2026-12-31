@@ -594,7 +594,7 @@
   }
 
   const DESIGN_PAGES = {
-    slat: { kicker: "Design your slat wall", title: "Slat wall designer", slats: true, text: "Set your wall size, add your TV and anything else that's there, then shape the slats into waves, ripples or your own curve, or import a 3D model for them to follow. When it looks right, send it to us for a price." },
+    slat: { kicker: "Design your slat wall", title: "Slat wall designer", slats: true, text: "Set your wall size, add a TV or anything else that's there if you need to, then shape the slats into waves, ripples or your own curve, or import a 3D model for them to follow. When it looks right, send it to us for a price." },
     sign: { kicker: "Design your sign", title: "Sign & engraving designer", text: "Set the size, type your text, pick the lettering and wood, and see your sign in 3D. Add a logo, or import a photo of a sign you like and change it. When it looks right, send it to us for a price." },
     furniture: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
     cabinet: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
