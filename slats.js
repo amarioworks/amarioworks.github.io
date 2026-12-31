@@ -170,7 +170,7 @@
     return d;
   }
   function pieces() {   // every slat, split where it meets an item
-    const v = S.dir === "v", across = v ? S.W : S.H, run = v ? S.H : S.W, pitch = S.t + S.gap, n = Math.max(1, Math.floor((across - 0.75 + S.gap) / pitch)), start = (across - (n * pitch - S.gap)) / 2 + S.t / 2, out = [];
+    const v = S.dir === "v", across = v ? S.W : S.H, run = v ? S.H : S.W, pitch = S.t + S.gap, n = Math.max(1, Math.floor((across - 0.75 + S.gap) / pitch)), start = (across - (n * pitch - S.gap)) / 2 + S.t / 2, cuts = seamsOf(run).slice(1, -1), out = [];
     for (let i = 0; i < n; i++) {
       const c = start + i * pitch; let segs = [[0, run]];
       for (const it of S.items) {
@@ -179,10 +179,11 @@
         if (c + S.t / 2 <= a0 || c - S.t / 2 >= a1) continue;
         segs = segs.flatMap(([p, q]) => b1 <= p || b0 >= q ? [[p, q]] : [[p, b0], [b1, q]].filter(([k, l]) => l - k > 1.5));
       }
+      segs = segs.flatMap(([p, q]) => { if (q - p <= JOINT.sheetL + 1e-6) return [[p, q]]; const c = [p, ...cuts.filter((x) => x > p + 4 && x < q - 4), q]; if (c.some((x, i) => i && x - c[i - 1] > JOINT.sheetL + 1e-6)) { const m = Math.ceil((q - p) / JOINT.sheetL); c.splice(1, c.length - 2, ...Array.from({ length: m - 1 }, (_, i) => p + (q - p) * (i + 1) / m)); } return c.slice(1).map((x, i) => [c[i] + (i ? 0.015 : 0), x - (i < c.length - 2 ? 0.015 : 0)]); });      // nothing longer than a sheet
       segs.forEach(([p, q], k) => {
         const m = clamp(Math.ceil((q - p) / (S.models.length ? 0.4 : S.pattern === "flat" ? 200 : 1)), 1, 900), pts = [];
         for (let j = 0; j <= m; j++) { const s = p + (q - p) * j / m; pts.push([s, v ? depthAt(c, s) : depthAt(s, c)]); }
-        out.push({ slat: i + 1, name: (i + 1) + (segs.length > 1 ? "ABCDEFGH"[k] : ""), c, pts, len: q - p, deep: Math.max(...pts.map((a) => a[1])) });
+        out.push({ slat: i + 1, name: (i + 1) + (segs.length > 1 ? alpha(k) : ""), c, pts, len: q - p, deep: Math.max(...pts.map((a) => a[1])) });
       });
     }
     return { list: out, n };
@@ -203,7 +204,7 @@
         const st = (b - a) / m, r = Math.min(m, Math.floor(BAND / st)), back = pts.map(([x], i) => { let d = pts[i][1] - BAND; for (let k = -r; k <= r; k++) { const j = pts[i + k]; if (j) d = Math.min(d, j[1] - Math.sqrt(Math.max(0, BAND * BAND - k * k * st * st))); } return [x, Math.max(0, d)]; });      // the same strength on steep parts as on flat ones
         mine.push({ slat: n, own: p, c: p.c + (v ? 1 : -1) * (S.t + fillT()) / 2, pts, back, len: b - a, deep: Math.max(...pts.map((q) => q[1])) });
       }
-      mine.forEach((f, i) => out.push({ ...f, name: `F${n}${mine.length > 1 ? "ABCDEFGH"[i] : ""}` }));
+      mine.forEach((f, i) => out.push({ ...f, name: `F${n}${mine.length > 1 ? alpha(i) : ""}` }));
     }
     return out;
   }
@@ -311,48 +312,73 @@
   const tally = () => { const n = {}; for (const it of S.items) { const k = ITEMS[it.type].label; n[k] = (n[k] || 0) + 1; } return Object.entries(n).map(([k, v]) => v > 1 ? `${v} × ${k}` : k).join(", "); };
   function totals({ list, n, fill = [] }) {
     const area = list.reduce((a, p) => a + (p.len + 0.5) * (p.deep + under() + 0.4), 0) + fill.reduce((a, f) => a + (f.len + 0.5) * (BAND + 0.5), 0), ft = list.reduce((a, p) => a + p.len, 0) / 12;
-    stats = { list, n, ft, fill, sheets: Math.max(1, Math.ceil(area / (48 * 96) / 0.88)), long: Math.max(0, ...list.map((p) => p.len)) };
+    stats = { list, n, ft, fill, sheets: Math.max(1, Math.ceil(area / (48 * 96) / 0.88)) };
     const s = $("sl-summary"); if (!s) return; const row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== n ? ` (${list.length} pieces)` : ""}, ${inch(S.t)} thick`) + row("Back panel", "0.75″ thick, stands 1.5″ off the wall") + (stats.fill.length ? row("Between the slats", `${S.fill === "black" ? "Black" : "Matching"} filler, set back ${inch(S.setback)}`) : "") + row("Depth", S.models.length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (stats.long > 96 ? row("Note", "Slats over 8 ft are joined from two lengths") : "");
+    s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== n ? ` (${list.length} pieces)` : ""}, ${inch(S.t)} thick`) + row("Back panel", "0.75″ thick, hung on French cleats, stands 1.5″ off the wall") + (stats.fill.length ? row("Between the slats", `${S.fill === "black" ? "Black" : "Matching"} filler, set back ${inch(S.setback)}`) : "") + row("Depth", S.models.length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (runOf() > 96 ? row("Joints", `Slats come in lengths of 8 ft or less, joined ${seamsOf(runOf()).slice(1, -1).map(inch).join(", ")} from the ${S.dir === "v" ? "floor" : "left"}`) : "");
   }
   const flip = (L) => L.slice().reverse().map((g) => g.slice().reverse());
   function fillLoop(f, fit) { const front = fit(f.pts), back = flip(fit(f.back)), a = back[0][0], b = back[back.length - 1].slice(-1)[0], c = front[0][0], d = front[front.length - 1].slice(-1)[0], L = [...back]; if (Math.hypot(b[0] - c[0], b[1] - c[1]) > 1e-7) L.push([b, c]); L.push(...front); if (Math.hypot(d[0] - a[0], d[1] - a[1]) > 1e-7) L.push([d, a]); return L; }      // a filler's outline: (along, out from the panel)
   const fillFit = (Q) => (P) => smoothFront({ pts: P, len: P[P.length - 1][0] - P[0][0] }, Q);
   /* ---------- production: how the wall is built and hung ----------
-     1. Wall strips are screwed to the studs. 2. The back panel sheets are screwed to the strips, with every screw hidden under a slat.
+     1. The wall halves of the French cleats are screwed to the studs, dead level. 2. The other halves and a few spacers are fixed to the back of each panel sheet, with every screw hidden under a slat, and the sheet drops onto the wall.
      3. Each slat's hooks go through slots in the panel, then the slat drops (or slides) by DROP and its hooks grip the back of the panel.
-     The strips hold the panel off the wall, so the hooks have room. Everything is flat cutting. Lengths are inches; "along" runs with the slats, "across" over them. */
-  const JOINT = { panel: 0.75, strip: 0.75, neck: 2, drop: 0.75, lip: 0.625, slack: 0.03, ease: 0.04, every: 32, stripW: 3, edgeW: 2, sheetW: 48, sheetL: 96, screw: 0.1875 };
+     Cleats and spacers hold the panel off the wall by STRIP, so the hooks have room. No part is over 4 × 8 ft. Lengths are inches; "along" runs with the slats, "across" over them. */
+  const JOINT = { panel: 0.75, strip: 0.75, neck: 2, drop: 0.75, lip: 0.625, slack: 0.03, ease: 0.04, every: 32, edgeW: 2, sheetW: 48, sheetL: 96, screw: 0.1875 };
   const bitR = () => S.t >= 0.75 ? 0.125 : 0.0625, slotLen = (n) => n + JOINT.drop + 0.0625, runOf = () => S.dir === "v" ? S.H : S.W, acrossOf = () => S.dir === "v" ? S.W : S.H;
+  const alpha = (k) => (k > 25 ? String.fromCharCode(64 + Math.floor(k / 26)) : "") + String.fromCharCode(65 + k % 26);
+  const seamsOf = (run) => { const M = JOINT.sheetL, c = [0]; if (S.dir === "v") while (run - c[c.length - 1] > M + 1e-6) c.push(c[c.length - 1] + Math.min(M, run - c[c.length - 1] - 24)); else { const n = Math.ceil(run / M - 1e-6); for (let i = 1; i < n; i++) c.push(run * i / n); } c.push(run); return c; };      // where slats and panel sheets are joined so no part is over 8 ft: upright ones start with a full length at the floor, level ones are split evenly
   let built = null;
-  function build() {      // hooks, strips, sheets and screws for the current wall
+  function build() {      // hooks, sheets, cleats and screws for the current wall
     if (built && built.list === stats.list) return built;
-    const run = runOf(), across = acrossOf(), v = S.dir === "v", J = JOINT, L = slotLen(J.neck), rows = [], hooks = new Map(), zones = [], near = (lo, hi, want) => { const f = rows.filter((a) => a >= lo - 1e-6 && a <= hi + 1e-6).sort((a, b) => Math.abs(a - want) - Math.abs(b - want)); if (f.length) return f[0]; rows.push(want); return want; };
+    const run = runOf(), across = acrossOf(), v = S.dir === "v", J = JOINT, L = slotLen(J.neck), E = J.edgeW, cutsL = seamsOf(run), seams = cutsL.slice(1, -1), rows = [], hooks = new Map();
+    const whole = (a, len) => seams.every((s) => a + len + 0.25 <= s - E + 1e-6 || a - J.drop - 0.25 >= s + E - 1e-6), near = (lo, hi, want, len = L) => { const f = rows.filter((a) => a >= lo - 1e-6 && a <= hi + 1e-6 && whole(a, len)).sort((a, b) => Math.abs(a - want) - Math.abs(b - want)); if (f.length) return f[0]; for (let d = 0; d <= hi - lo + 0.25; d += 0.25) for (const a of [want + d, want - d]) if (a >= lo - 1e-6 && a <= hi + 1e-6 && whole(a, len)) { rows.push(a); return a; } return null; };      // no hook ever lands on a joint between sheets
     for (const p of stats.list.slice().sort((a, b) => b.len - a.len)) {      // long slats choose the hook heights, shorter ones share them when they can
       const s0 = p.pts[0][0], s1 = s0 + p.len, key = s0.toFixed(4) + "/" + s1.toFixed(4); if (hooks.has(key)) continue; let out = [];
       if (p.len >= 13) {
-        const lo = s0 + 2.25 + J.drop, hi = s1 - 2.25 - L, reach = Math.min(4, (hi - lo - L - 1) / 2), A = near(lo, lo + reach, lo), B = near(hi - reach, hi, hi), n = Math.ceil((B - A) / J.every); out = [A];
-        for (let i = 1; i < n; i++) { const w = A + (B - A) * i / n, m = Math.min(5, (B - A) / n - L - 1); out.push(near(w - m, w + m, w)); } out.push(B);
-        out = out.map((a) => ({ a, neck: J.neck }));
-      } else { const neck = Math.min(J.neck, p.len - J.drop - J.drop - 0.1625); if (neck >= 0.75) { const lo = s0 + J.drop, hi = s1 - slotLen(neck) - 0.1; out = [{ a: neck === J.neck && hi - lo > 1 ? near(lo, hi, (lo + hi) / 2) : (lo + hi) / 2, neck }]; } }
-      hooks.set(key, out); for (const h of out) zones.push([h.a - J.drop - 0.25, h.a + slotLen(h.neck) + 0.25]);
+        const lo = s0 + 2.25 + J.drop, hi = s1 - 2.25 - L, reach = Math.min(4, (hi - lo - L - 1) / 2), A = near(lo, lo + reach, lo), B = near(hi - reach, hi, hi);
+        if (A !== null && B !== null) { const n = Math.ceil((B - A) / J.every); out = [A]; for (let i = 1; i < n; i++) { const w = A + (B - A) * i / n, m = Math.min(5, (B - A) / n - L - 1); out.push(near(w - m, w + m, w)); } out.push(B); } else out = [near(lo, hi, (lo + hi) / 2)];
+        out = out.filter((a) => a !== null).map((a) => ({ a, neck: J.neck }));
+      } else { const neck = Math.min(J.neck, p.len - J.drop - J.drop - 0.1625); if (neck >= 0.75) { const lo = s0 + J.drop, hi = s1 - slotLen(neck) - 0.1, a = neck === J.neck && hi - lo > 1 ? near(lo, hi, (lo + hi) / 2) : whole((lo + hi) / 2, slotLen(neck)) ? (lo + hi) / 2 : null; if (a !== null) out = [{ a, neck }]; } }
+      hooks.set(key, out);
     }
     const hooksFor = (p) => hooks.get(p.pts[0][0].toFixed(4) + "/" + (p.pts[0][0] + p.len).toFixed(4)) || [];
-    const free = (c, w) => c - w / 2 >= -1e-6 && c + w / 2 <= run + 1e-6 && zones.every(([a, b]) => c + w / 2 <= a + 1e-6 || c - w / 2 >= b - 1e-6), strips = [{ c: J.edgeW / 2, w: J.edgeW }];      // strips cross the slats and stay clear of every hook, seated or lifted
-    for (let last = strips[0].c; run - J.edgeW / 2 - last > 16;) { let c = null; for (let q = last + 16; q >= last + 5; q -= 0.25) if (free(q, J.stripW)) { c = q; break; } if (c === null) for (let q = last + 16; q <= run - J.edgeW - J.stripW / 2; q += 0.25) if (free(q, J.stripW)) { c = q; break; } if (c === null || c + J.stripW / 2 > run - J.edgeW) break; strips.push({ c, w: J.stripW }); last = c; }
-    strips.push({ c: run - J.edgeW / 2, w: J.edgeW });
-    const cutsL = [0], cutsA = [0]; while (run - cutsL[cutsL.length - 1] > J.sheetL) { const from = cutsL[cutsL.length - 1], ok = strips.filter((s) => s.w === J.stripW && s.c > from + 8 && s.c <= from + J.sheetL).map((s) => s.c); cutsL.push(ok.length ? ok[ok.length - 1] : from + J.sheetL); } cutsL.push(run);      // sheets meet on the middle of a strip…
-    const mids = [...new Set(stats.list.map((p) => p.c))].sort((a, b) => a - b), pitch = S.t + S.gap, seams = mids.slice(1).map((c) => c - pitch / 2); while (across - cutsA[cutsA.length - 1] > J.sheetW) { const from = cutsA[cutsA.length - 1], ok = seams.filter((c) => c > from + 1 && c <= from + J.sheetW); cutsA.push(ok.length ? ok[ok.length - 1] : from + J.sheetW); } cutsA.push(across);      // …and side to side in a gap between two slats
+    const cutsA = [0], mids = [...new Set(stats.list.map((p) => p.c))].sort((a, b) => a - b), pitch = S.t + S.gap, gaps = mids.slice(1).map((c) => c - pitch / 2); while (across - cutsA[cutsA.length - 1] > J.sheetW + 1e-6) { const from = cutsA[cutsA.length - 1], ok = gaps.filter((c) => c > from + 1 && c <= from + J.sheetW); cutsA.push(ok.length ? ok[ok.length - 1] : from + J.sheetW); } cutsA.push(across);      // side to side, sheets meet in a gap between two slats
     const holes = S.items.filter((it) => it.mode === "cut" && ["door", "window", "fireplace", "outlet"].includes(it.type)).map((it) => v ? [it.x, it.x + it.w, it.y, it.y + it.h] : [it.y, it.y + it.h, it.x, it.x + it.w]);      // the panel is open here
     const sheets = [];
-    for (let i = 1; i < cutsA.length; i++) for (let j = 1; j < cutsL.length; j++) for (const part of outline([cutsA[i - 1], cutsA[i], cutsL[j - 1], cutsL[j]], holes)) sheets.push({ ...part, i, j, name: `Back panel ${sheets.length + 1}`, slots: [], screws: [] });
-    const at = (c, y) => sheets.find((q) => q.has(c, y));
-    for (const p of stats.list) for (const h of hooksFor(p)) { const q = at(p.c, h.a + 1); if (q) q.slots.push({ p, ...h }); }
-    const bars = [];
-    strips.forEach((s, k) => { let spans = [[0, across]]; for (const [a0, a1, b0, b1] of holes) if (b0 < s.c + s.w / 2 && b1 > s.c - s.w / 2) spans = spans.flatMap(([p, q]) => a1 <= p || a0 >= q ? [[p, q]] : [[p, a0], [a1, q]]); let m = 0;
-      for (const [p, q] of spans) { if (q - p < 3) continue; const n = Math.ceil((q - p) / J.sheetL), cut = Array.from({ length: n + 1 }, (_, i) => { let x = p + (q - p) * i / n; if (i && i < n && cutsA.some((c) => Math.abs(c - x) < 3)) x -= 6; return x; }); for (let i = 0; i < n; i++) bars.push({ a0: cut[i], a1: cut[i + 1], b0: s.c - s.w / 2, b1: s.c + s.w / 2, name: `Wall strip ${k + 1}${n * spans.length > 1 ? "ABCDEFGHIJKL"[m++] || "" : ""}` }); }
-      for (const q of sheets) for (const y of cutsL.includes(s.c) ? [s.c - 0.75, s.c + 0.75] : [s.c]) { const c = mids.filter((c) => q.solid(c, y, 0.4)); if (!c.length) continue; let last = -99; c.forEach((x, i) => { const next = c[i + 1]; if (last === -99 || next === undefined || next - last > 16) { if (x - last > 1) { q.screws.push([x, y]); last = x; } } }); } });
-    return (built = { list: stats.list, hooksFor, strips, sheets, bars, cutsA, cutsL, zones });
+    for (let i = 1; i < cutsA.length; i++) for (let j = 1; j < cutsL.length; j++) for (const part of outline([cutsA[i - 1], cutsA[i], cutsL[j - 1], cutsL[j]], holes)) sheets.push({ ...part, i, j, name: `Back panel ${sheets.length + 1}`, slots: [], screws: [], cleats: 0 });
+    const at = (c, y) => sheets.find((q) => q.has(c, y)), zones = [];
+    for (const p of stats.list) for (const h of hooksFor(p)) { const q = at(p.c, h.a + 1); zones.push([p.c, h.a - J.drop - 0.25, h.a + slotLen(h.neck) + 0.25]); if (q) q.slots.push({ p, ...h }); }
+    // French cleats: both halves share the space behind the panel with the hooks, so they stay clear of every hook, seated or lifted
+    const bars = [], wall = new Map(), D = J.strip, bare = [];
+    for (const q of sheets) {
+      const [a0, a1, l0, l1] = q.box, Z = [...new Map(zones.filter(([c]) => c > a0 - 1 && c < a1 + 1).map(([, a, b]) => [a.toFixed(3) + "/" + b.toFixed(3), [a, b]])).values()].sort((a, b) => a[0] - b[0]), free = (lo, hi) => Z.every(([a, b]) => hi <= a + 1e-6 || lo >= b - 1e-6), num = q.name.slice(11), used = [];
+      const spans = (lo, hi, from, to, upright) => { let out = [[from, to]]; for (const h of holes) { const [c0, c1, d0, d1] = upright ? [h[2], h[3], h[0], h[1]] : h; if (c0 < hi && c1 > lo) out = out.flatMap(([x, y]) => d1 <= x || d0 >= y ? [[x, y]] : [[x, d0], [d1, y]]); } return out.filter(([x, y]) => y - x >= 3 && (upright ? q.has((x + y) / 2, (lo + hi) / 2) : q.has((lo + hi) / 2, (x + y) / 2))); };      // upright: the band is measured along the slats and the span runs across them; otherwise the other way round
+      const hold = (pts) => pts.forEach(([a, l]) => { if (q.solid(a, l, 0.4)) q.screws.push([a, l]); }), spread = (list, step) => { const out = []; list.forEach((x, i) => { const next = list[i + 1]; if (!out.length || next === undefined || next - out[out.length - 1] > step) if (!out.length || x - out[out.length - 1] > 1) out.push(x); }); return out; };
+      const spacer = (box) => { bars.push({ kind: "spacer", box }); }, pair = (z0, F, x0, x1) => { const k = z0.toFixed(3) + "/" + F; if (!wall.has(k)) wall.set(k, { z0, F, list: [] }); wall.get(k).list.push([x0, x1]); bars.push({ kind: "panel", z0, F, x0: x0 + (x1 - x0 > 8 ? 0.25 : 0), x1: x1 - (x1 - x0 > 8 ? 0.25 : 0), num }); q.cleats++; };
+      const SIZES = [3, 2.5, 2, 1.5];
+      if (v) {
+        const strip = (lo) => { if (!free(lo, lo + E)) return false; const s = spans(lo, lo + E, a0, a1, true); for (const [x, y] of s) { spacer([x, y, lo, lo + E]); hold(spread(mids.filter((c) => c > x + 0.6 && c < y - 0.6), 16).map((c) => [c, lo + E / 2])); } if (s.length) used.push([lo, lo + E]); return !!s.length; };
+        strip(l0); if (l1 - l0 > 2 * E + 1) strip(l1 - E);
+        let least = 0.3; const lay = (z0, F) => { const T = 2 * F - D; if (z0 < l0 + E + D - 1e-6 || z0 + T > l1 - E + 1e-6 || !free(z0, z0 + T)) return false; const s = spans(z0, z0 + T, a0, a1, true); if (s.reduce((a, [x, y]) => a + y - x, 0) < Math.max(3, (a1 - a0) * least)) return false; for (const [x, y] of s) { pair(z0, F, x, y); hold(spread(mids.filter((c) => c > x + 0.85 && c < y - 0.85), 12).map((c) => [c, z0 + F + (F - D) / 2])); } used.push([z0, z0 + T]); return true; };
+        let top = null; for (least of [0.3, 0.1]) if (!top) for (const F of SIZES) { for (let z = Math.floor((l1 - E - (2 * F - D)) * 8) / 8; z >= l0 + E + D - 1e-6; z -= 0.25) if (lay(z, F)) { top = [z, F]; break; } if (top) break; }
+        if (top && l1 - l0 > 40) { const want = Math.round((l0 + (l1 - l0) * 0.3) * 4) / 4, same = [...wall.values()].some((w) => Math.abs(w.z0 - want) < 12 && w.z0 + 2 * w.F - D + 1 <= top[0] && lay(w.z0, w.F)); if (!same) done: for (const F of SIZES) for (let d = 0; d < 14; d += 0.25) for (const z of [want + d, want - d]) if (z + 2 * F - D + 1 <= top[0] && lay(z, F)) break done; }
+        for (let guard = 0; guard < 12; guard++) { used.sort((a, b) => a[0] - b[0]); let put = false; for (let i = 1; i < used.length && !put; i++) { const lo = used[i - 1][1], hi = used[i][0], n = Math.ceil((hi - lo) / 20); if (n < 2) continue; const want = lo + (hi - lo) / n - E / 2; for (let d = 0; d < 9 && !put; d += 0.25) for (const z of [want + d, want - d]) if (z > lo + 2 && z + E + D + 0.25 < hi && strip(z)) { put = true; break; } } if (!put) break; }      // support in between, so the panel doesn't give when a slat is pushed on
+      } else {
+        for (const l of l1 - l0 > 2 * E + 1 ? [l0, l1 - E] : [l0]) if (free(l, l + E)) for (const [x, y] of spans(l, l + E, a0, a1, true)) { spacer([x, y, l, l + E]); hold(spread(mids.filter((c) => c > x + 0.6 && c < y - 0.6), 16).map((c) => [c, l + E / 2])); }
+        const open = []; let from = l0 + E; for (const [a, b] of [...Z, [l1 - E, 1e9]]) { if (b < from) continue; if (Math.min(a, l1 - E) - from >= 3.5) open.push([from + 0.125, Math.min(a, l1 - E) - 0.125]); from = Math.max(from, b); }
+        const lay = (m, F) => { const T = 2 * F - D, z0 = m - (F - D) / 2 - F; if (z0 < a0 + 0.75 || z0 + T > a1 - 0.75) return null; let n = 0; for (const [x, y] of open) for (const [p, r] of spans(z0, z0 + T, x, y, false)) { pair(z0, F, p, r); const k = Math.max(1, Math.ceil((r - p - 3) / 12)); hold(Array.from({ length: k + 1 }, (_, i) => [m, p + 1.5 + (r - p - 3) * i / k]).filter((_, i) => i === 0 || r - p > 5)); n++; } return n ? [z0, F] : null; }, mine = mids.filter((c) => c > a0 && c < a1);
+        let top = null; for (const F of SIZES) { for (const m of mine.slice().reverse()) if ((top = lay(m, F))) break; if (top) break; }
+        if (top) for (const m of mine) { const F = top[1], z0 = m - (F - D) / 2 - F; if (z0 + 2 * F - D + 1 > top[0]) break; if (lay(m, F)) break; }
+      }
+      if (!q.cleats) bare.push(q.name);
+    }
+    const parts = bars.filter((b) => b.kind !== "wall"); let n = 0, k = 0; const seen = {};
+    for (const b of parts) if (b.kind === "panel") { seen[b.num] = (seen[b.num] || 0) + 1; b.name = `Panel cleat ${b.num}${alpha(seen[b.num] - 1)}`; } else b.name = `Spacer ${++k}`;
+    const heights = []; for (const w of [...wall.values()].sort((a, b) => a.z0 - b.z0)) {      // the wall halves run on past the joints between sheets, which keeps the sheets level with each other
+      heights.push(w.z0 + w.F); const runs = []; for (const [x, y] of w.list.sort((a, b) => a[0] - b[0])) { const e = runs[runs.length - 1]; if (e && x - e[1] < 0.02) e[1] = y; else runs.push([x, y]); }
+      const cuts = v ? cutsA : cutsL; for (const [x, y] of runs) { const m = Math.ceil((y - x) / J.sheetL - 1e-6), c = Array.from({ length: m + 1 }, (_, i) => { let s = x + (y - x) * i / m; if (i && i < m && cuts.some((t) => Math.abs(t - s) < 3)) s += (y - x) / m > J.sheetL - 6 ? 0 : 6; return s; }); for (let i = 0; i < m; i++) parts.push({ kind: "wall", z0: w.z0, F: w.F, x0: c[i], x1: c[i + 1], name: `Wall cleat ${++n}` }); }
+    }
+    return (built = { list: stats.list, hooksFor, sheets, bars: parts, cutsA, cutsL, zones, heights: [...new Set(heights.map((h) => Math.round(h * 100) / 100))], bare });
   }
   function outline([x0, x1, y0, y1], holes) {      // a sheet with the openings taken out: its outer edge and any holes, as square-cornered loops
     const within = (a, lo, hi) => [...new Set([lo, ...a.filter((x) => x > lo + 1e-6 && x < hi - 1e-6), hi])].sort((a, b) => a - b), X = within(holes.flatMap((h) => [h[0], h[1]]), x0, x1), Y = within(holes.flatMap((h) => [h[2], h[3]]), y0, y1), nx = X.length - 1, ny = Y.length - 1, id = new Int16Array(nx * ny).fill(-1), full = (i, j) => { const cx = (X[i] + X[i + 1]) / 2, cy = (Y[j] + Y[j + 1]) / 2; return holes.every((h) => cx < h[0] || cx > h[1] || cy < h[2] || cy > h[3]); }, out = [];
@@ -373,7 +399,8 @@
   const onWall = (loop) => { if (S.dir === "v") return loop; const out = loop.map((g) => keepHalf(g, g.map(([x, y]) => [y, x]))); if (loop.round) out.round = [loop.round[1], loop.round[0], loop.round[2]]; return out; };
   const square = (P) => P.map((a, i) => [a, P[(i + 1) % P.length]]), circle = ([x, y], r) => Object.assign([...relief([x, y], [r, 0], [0, r]), ...relief([x, y], [-r, 0], [0, -r])], { round: [x, y, r] });
   const sheetLoops = (q) => ({ rim: onWall(square(q.rim)), open: q.inner.map((P) => onWall(square(P))), slots: q.slots.map((h) => onWall(slotLoop(h.p.c, h.a, h.neck))), screws: q.screws.map((c) => onWall(circle(c, JOINT.screw / 2))) });
-  const barLoop = (b) => onWall(square([[b.a0, b.b0], [b.a1, b.b0], [b.a1, b.b1], [b.a0, b.b1]]));
+  const barLoop = ([a0, a1, b0, b1]) => onWall(square([[a0, b0], [a1, b0], [a1, b1], [a0, b1]]));
+  const cleatLoop = ({ kind, z0, F }) => { const D = JOINT.strip, f = -JOINT.panel, w = f - D; return square(kind === "wall" ? [[z0, f], [z0 + F, f], [z0 + F - D, w], [z0, w]] : [[z0 + F, f], [z0 + 2 * F - D, f], [z0 + 2 * F - D, w], [z0 + F - D, w]]); };      // (height, out from the panel): both halves have the same 45° section, one turned over
   const under = () => JOINT.panel + JOINT.slack + JOINT.lip;
   const half = (q) => { q[0].half = 1; q[1].half = 2; return q; }, keepHalf = (g, n) => { if (g.half) n.half = g.half; return n; };      // half: the two quarters of one half circle, written as a true arc
   const KA = 0.5522847498, relief = ([cx, cy], [ux, uy], [vx, vy]) => half([[[cx + ux, cy + uy], [cx + ux + KA * vx, cy + uy + KA * vy], [cx + vx + KA * ux, cy + vy + KA * uy], [cx + vx, cy + vy]], [[cx + vx, cy + vy], [cx + vx - KA * ux, cy + vy - KA * uy], [cx - ux + KA * vx, cy - uy + KA * vy], [cx - ux, cy - uy]]]);      // a half circle, so a round bit leaves a square seat
@@ -393,21 +420,22 @@
     for (const c of front) if (c.length === 4) for (const [q, e, o] of [[c[1], c[0], c[3]], [c[2], c[3], c[0]]]) { const run = (o[0] - e[0]) / 2, x = q[0] - e[0]; if (x * run < 0) q[0] = e[0]; else if (Math.abs(x) > Math.abs(run)) { const f = run / x; q[0] = e[0] + x * f; q[1] = e[1] + (q[1] - e[1]) * f; } }      // a slat's front never doubles back
     return front;
   }
-  async function step() {      // the whole wall, standing up (Z is height): every slat, panel sheet and wall strip is its own named solid
-    await Site.loadScript("step.js"); const LAYER = { slat: { name: "Slats", color: [176, 128, 82] }, fill: { name: "Fillers", color: [90, 80, 70] }, panel: { name: "Back panel", color: [70, 70, 70] }, strip: { name: "Wall strips", color: [200, 165, 80] } }; const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1, on) => { const b = F.body(name, (x, y, z) => [x, -z, y], on); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
+  async function step() {      // the whole wall, standing up (Z is height): every slat, panel sheet, cleat and spacer is its own named solid
+    await Site.loadScript("step.js"); const LAYER = { slat: { name: "Slats", color: [176, 128, 82] }, fill: { name: "Fillers", color: [90, 80, 70] }, panel: { name: "Back panel", color: [70, 70, 70] }, wall: { name: "Wall cleats", color: [200, 165, 80] }, cleat: { name: "Panel cleats", color: [225, 120, 50] }, spacer: { name: "Spacers", color: [150, 150, 150] } }; const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1, on) => { const b = F.body(name, (x, y, z) => [x, -z, y], on); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
     for (const p of stats.list) { const b = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.slat), w = v ? p.c : -p.c; b.block(slatLoop(p, smoothFront(p, Q)), [], w - h, w + h); b.done(); }
     for (const f of stats.fill) { const b = F.body(`Filler ${f.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.fill), w = v ? f.c : -f.c, k = fillT() / 2; b.block(fillLoop(f, fillFit(Q)), [], w - k, w + k); b.done(); }
     for (const q of B.sheets) { const l = sheetLoops(q); put(q.name, l.rim, [...l.open, ...l.slots, ...l.screws], -J.panel, 0, LAYER.panel); }
-    for (const b of B.bars) put(b.name, barLoop(b), [], -J.panel - J.strip, -J.panel, LAYER.strip);
+    for (const c of B.bars) if (c.kind === "spacer") put(c.name, barLoop(c.box), [], -J.panel - J.strip, -J.panel, LAYER.spacer); else { const b = F.body(c.name, (x, y, z) => [z, -y, x], c.kind === "wall" ? LAYER.wall : LAYER.cleat); b.block(Q.ccw(cleatLoop(c)), [], c.x0, c.x1); b.done(); }
     return F.file();
   }
   const hanging = () => { const J = JOINT, v = S.dir === "v"; return [
-    `Screw the ${inch(J.strip)} wall strips to the studs${v ? "" : ". They stand upright, so where one misses a stud, add blocking or use wall anchors rated for the weight"}.`,
-    `Screw the ${inch(J.panel)} back panel sheets to the strips, through the small holes. The slats cover the screws.`,
+    `Screw the wall cleats to the studs, level, with the long edge up and away from the wall. Their top edges sit ${build().heights.map(inch).join(", ").replace(/, ([^,]*)$/, " and $1")} from the floor.`,
+    `Glue and screw the panel cleats and spacers to the back of each ${inch(J.panel)} panel sheet, through the small holes. The slats cover the screws.`,
+    `Lift each sheet onto its cleats, bottom row first. Once it's level, run a long screw through a bottom hole into a stud so it can't be lifted off.${build().bare.length ? ` ${build().bare.join(", ")}: too small for a cleat, screw to the studs through ${inch(J.strip)} spacers.` : ""}`,
     ...(stats.fill.length ? [`Before hanging, glue or brad each filler to the ${v ? "right side" : "underside"} of the slat with the same number (F12 goes on slat 12), lined up the way the 3D file shows. ${v ? "Then hang the slats from left to right" : "Then hang the slats from the top down"}.`] : []),
     v ? `Push each slat's hooks into its slots ${inch(J.drop)} high, then pull it down ${inch(J.drop)}. The hooks grip the back of the panel and its weight keeps it locked.` : `Push each slat's hooks into its slots ${inch(J.drop)} to the right, then slide it left ${inch(J.drop)}. Put one brad or a dab of glue in each slat so it can't slide back.`,
-    v ? `Leave ${inch(J.drop)} free above the wall, or the slats can't be lifted on.` : `Leave ${inch(J.drop)} free on the right side, or the slats can't be slid on.`]; };
-  const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${B.bars.length} wall strips, ${n} hooks${stats.fill.length ? `, ${stats.fill.length} fillers (${BAND}″ front to back, ${inch(fillT())} thick so the next slat can slide past)` : ""}. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
+    v ? `Leave ${inch(J.drop)} free above the wall, or the panel and slats can't be lifted on.${runOf() > JOINT.sheetL ? " Hang the lower slats before the ones above them." : ""}` : `Leave ${inch(J.drop)} free on the right side for the slats and ${inch(J.drop)} above for the panel.`]; };
+  const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${["wall", "panel", "spacer"].map((k) => `${B.bars.filter((b) => b.kind === k).length} ${k === "spacer" ? "spacers" : k + " cleats"}`).join(", ")}, ${n} hooks${stats.fill.length ? `, ${stats.fill.length} fillers (${BAND}″ front to back, ${inch(fillT())} thick so the next slat can slide past)` : ""}. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
   function shot() { return new Promise((res) => { draw(); R.r.flush(); const cv = R.r.domElement, o = document.createElement("canvas"), k = Math.min(1, 1600 / cv.width); o.width = cv.width * k; o.height = cv.height * k; const x = o.getContext("2d"); x.fillStyle = "#e9e4da"; x.fillRect(0, 0, o.width, o.height); x.drawImage(cv, 0, 0, o.width, o.height); o.toBlob(res, "image/jpeg", 0.88); }); }
   const itemText = (it) => `${it.name || (it.type === "tv" && it.size ? `${it.size}″ TV` : ITEMS[it.type].label)}: ${inch(it.w)} × ${inch(it.h)}, ${inch(it.x)} from the left, ${inch(it.y)} from the floor, ${it.mode === "cut" ? `slats stop ${inch(S.clear)} around it` : "slats run flat behind it"}`;
   async function send() {
@@ -417,8 +445,8 @@
     const btn = $("sl-send"); btn.disabled = true; btn.textContent = "Preparing files…"; Site.loading(true);
     try {
       const keep = [R.yaw, R.pitch, R.dist, R.view]; view("angle"); const a = await shot(); view("front"); const b = await shot(); [R.yaw, R.pitch, R.dist] = keep; view(keep[3] || "angle", true); draw();
-      const solid = { blob: await step(), name: "slat-wall.step" }, P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }], big = solid.blob.size > 1.5e6 && typeof CompressionStream !== "undefined"; files.push(big ? { blob: await Site.pack([solid]), name: "slat-wall-step.zip" } : solid); let left = 5 * 1048576; for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
-      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": `${big ? "slat-wall-step.zip (unzip it first), with " : ""}slat-wall.step: every part as its own solid at true size, standing in place, on layers: Slats, ${stats.fill.length ? "Fillers, " : ""}Back panel, Wall strips`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
+      const solid = { blob: await step(), name: "slat-wall.step" }, P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }], big = solid.blob.size > 1.5e6 && typeof CompressionStream !== "undefined"; const sent = big ? { blob: await Site.pack([solid]), name: "slat-wall-step.zip" } : solid, huge = sent.blob.size > 9.1 * 1048576; if (!huge) files.push(sent); let left = Math.min(5 * 1048576, 9.3 * 1048576 - files.reduce((n, x) => n + x.blob.size, 0)); for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
+      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": huge ? "Not attached: this wall is so big that the 3D file is over the email limit. Every setting is listed here, ask the customer to split the wall in two if you need the file" : `${big ? "slat-wall-step.zip (unzip it first), with " : ""}slat-wall.step: every part as its own solid at true size, standing in place, on layers: Slats, ${stats.fill.length ? "Fillers, " : ""}Back panel, Wall cleats, Panel cleats, Spacers. No part is over 4 × 8 ft`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
         Shape: P.label + (P.p.length ? ": " + P.p.map((k) => `${PARAMS[k][0]} ${S[k]}`).join(", ") : ""), Finish: FINISH[S.finish].label, "Back panel": BACK[S.back].label + ", 0.75″ thick, in " + build().sheets.length + " sheet" + (build().sheets.length > 1 ? "s" : ""), ...Object.fromEntries(S.models.map((m, i) => [`3D shape ${i + 1}`, `${m.name}: ${inch(m.w)} × ${inch(modelH(m))}, sticks out ${inch(m.depth)}, center ${inch(m.x)} from the left and ${inch(m.y)} from the floor, turned ${m.yaw}°/${m.pitch}°/${m.roll}°, set back ${m.sink}%`])), "On the wall": S.items.map(itemText).join(" | ") || "Nothing", Material: `about ${stats.sheets} sheets`, Notes: f.notes.trim(), "Files attached": files.map((x) => x.name).join(", ") } });
     } catch (err) { btn.disabled = false; btn.innerHTML = 'Send my slat wall <span class="arr">→</span>'; say(err.message); }
     Site.loading(false);
@@ -708,6 +736,6 @@
       initGL(); render(); attach(); rebuild(false);
     },
     unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
-    _state: S, _step: step, _build: build, _stats: () => stats,
+    _state: S, _step: step, _joint: jointText, _build: build, _stats: () => stats,
   };
 })();
