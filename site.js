@@ -569,9 +569,9 @@
       const bad = j.state === "failed";
       return `<div class="wrap thanks fade-in" aria-live="polite">
       <div class="tick${bad ? " bad" : ""}">${bad ? "!" : '<div class="spin" style="margin:0"></div>'}</div>
-      <h1>${bad ? "We couldn't confirm it was sent." : "Sending your request…"}</h1>
-      <p>${bad ? "Tap the button to finish sending. If it did go through the first time, we'll just get it twice." : j.state === "slow" ? "Still going. The connection is slow, so please keep this page open a little longer." : "This can take a moment. You can look around the site while it sends, just keep it open."}</p>
-      <div class="hero-actions" style="justify-content:center">${bad ? `<button type="button" class="btn" data-resend>Finish sending</button>` : `<a class="btn ghost" href="#/work">See our work while you wait</a>`}</div>
+      <h1>${bad ? "It didn't go through yet." : "Sending your request…"}</h1>
+      <p>${bad ? "Our email service isn't answering. Your request is still here, so keep this page open and try again. If it keeps happening, send it to us by email instead." : j.state === "slow" ? "Still going. This can take up to two minutes, so please keep this page open." : "This can take a moment. You can look around the site while it sends, just keep it open."}</p>
+      <div class="hero-actions" style="justify-content:center">${bad ? `<button type="button" class="btn" data-resend>Try again</button>${j.args.files.length ? `<button type="button" class="btn ghost" data-savefiles>1. Save my files</button>` : ""}<a class="btn ghost" href="${esc(mailLink(j.args))}">${j.args.files.length ? "2. Email it and attach them" : "Email it instead"}</a>` : `<a class="btn ghost" href="#/work">See our work while you wait</a>`}</div>${bad && Site.content.site.phone ? `<p class="muted">Or call or text us: <a href="tel:${esc(Site.content.site.phone.replace(/[^\d+]/g, ""))}">${esc(Site.content.site.phone)}</a></p>` : ""}
     </div>`;
     }
     return `<div class="wrap thanks fade-in">
@@ -647,9 +647,18 @@
     d.innerHTML = `<b>Not sent. This is only the preview.</b><span>To send a real request, use the live site:</span><a class="btn small" href="https://amarioworks.github.io/${esc(location.hash)}" target="_blank" rel="noopener">Open the live site</a><button type="button" aria-label="Close">✕</button>`;
     d.querySelector("button").addEventListener("click", () => d.remove());
   }
+  Site.pack = async function (files) {      // a normal .zip, so big files send quickly
+    const crcT = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; }), parts = [], dir = []; let at = 0; const num = (...f) => { const o = []; for (const [v, n] of f) for (let i = 0; i < n; i++) o.push(Math.floor(v / 2 ** (8 * i)) & 255); return new Uint8Array(o); }, d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, day = (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
+    for (const f of files) {
+      const raw = new Uint8Array(await f.blob.arrayBuffer()), z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()), name = new TextEncoder().encode(f.name); let c = 0xffffffff; for (let i = 0; i < raw.length; i++) c = crcT[(c ^ raw[i]) & 255] ^ (c >>> 8); c = (c ^ 0xffffffff) >>> 0;
+      const info = [[20, 2], [0, 2], [8, 2], [time, 2], [day, 2], [c, 4], [z.length, 4], [raw.length, 4], [name.length, 2], [0, 2]]; parts.push(num([0x04034b50, 4], ...info), name, z); dir.push(num([0x02014b50, 4], [20, 2], ...info, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]), name); at += 30 + name.length + z.length;
+    }
+    const size = dir.reduce((a, x) => a + x.length, 0); return new Blob([...parts, ...dir, num([0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [size, 4], [at, 4], [0, 2])], { type: "application/zip" });
+  };
+  const byGmail = (u) => /^https:\/\/script\.google\.com\//.test(u);
   Site.sendOrder = function ({ subject, fields, files = [], thanks = "" }) {
-    const endpoint = Site.orderEndpoint();
-    if (!endpoint) throw new Error("No email address is set for this website yet.");
+    const own = Site.orderEndpoint(), mail = (Site.content.site.email || "").trim(), endpoint = byGmail(own) ? (mail ? `https://formsubmit.co/${mail}` : "") : own;      // our own Gmail sender first when it is set up, the form service behind it
+    if (!endpoint && !own) throw new Error("No email address is set for this website yet.");
     if (window.__SITE_DATA__) { previewNote(); throw new Error("Not sent: this is only the preview. Use the live site to send."); }
     if (Site.edit) throw new Error("Sending is turned off while editing. Open the site without ?edit to test it.");
     const total = files.reduce((n, f) => n + f.blob.size, 0);
@@ -674,17 +683,31 @@
     // Send in the background, in a frame nobody sees, so the customer isn't stuck waiting. The email service opens our own
     // sent.html when it is done, and only then do we say it arrived.
     const box = document.createElement("iframe"); box.name = "aw-send-" + id; box.title = "Sending"; box.setAttribute("aria-hidden", "true"); box.tabIndex = -1; box.className = "send-frame";
-    const job = (Site.outbox = { id, page, state: "sending" }); let odd = 0;
-    const slow = setTimeout(() => set("slow"), 20000), late = setTimeout(() => set("failed"), 180000);
+    const job = (Site.outbox = { id, page, state: "sending", args: { subject, fields, files, thanks } }); let odd = 0;
+    const slow = setTimeout(() => set("slow"), 15000); let late = 0;
     const stop = () => { clearTimeout(slow); clearTimeout(late); clearTimeout(odd); window.removeEventListener("message", hear); };
     const set = (st) => { if (job.state === "sent" || job.state === st || (job.state === "failed" && st !== "sent")) return; job.state = st; if (st === "sent") { stop(); setTimeout(() => { box.remove(); form.remove(); }, 0); } showOutbox(); };
     const hear = (e) => { if (e.origin === location.origin && e.data && e.data.awSent === id) set("sent"); };
     window.addEventListener("message", hear);
-    box.addEventListener("load", () => { let at = null; try { at = box.contentWindow.location.href; } catch (err) { /* the email service's own page */ } if (at && !/^https?:/.test(at)) return; clearTimeout(odd); odd = setTimeout(() => set("failed"), 12000); });
-    job.again = () => { stop(); form.target = "_self"; form.querySelector('[name="_next"]').value = location.origin + location.pathname + page; Site.outbox = null; form.submit(); };
-    document.body.append(box, form); form.target = box.name; form.submit();
+    box.addEventListener("load", () => { let at = null; try { at = box.contentWindow.location.href; } catch (err) { /* the email service's own page */ } if (at && !/^https?:/.test(at)) return; clearTimeout(odd); odd = setTimeout(() => { job.shown = true; set("failed"); }, 12000); });      // it answered with a page of its own, such as a robot check: the retry has to show it
+    job.open = () => { stop(); form.target = "_self"; form.querySelector('[name="_next"]').value = location.origin + location.pathname + page; Site.outbox = null; form.submit(); };
+    const service = () => { if (job.state === "sent") return; if (!endpoint) return set("failed"); late = setTimeout(() => set("failed"), 100000); document.body.append(box, form); form.target = box.name; form.submit(); };
+    if (byGmail(own)) viaGmail(own, job.args).then((ok) => (ok ? set("sent") : service())); else service();
     location.hash = page; showOutbox();
   };
+  async function viaGmail(url, { subject, fields, files }) {      // our own sender: a small script in the shop's Google account that emails the request, and answers when it has
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 90000);
+    try {
+      const b64 = (b) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = no; r.readAsDataURL(b); });
+      const body = JSON.stringify({ from: "amarioworks", subject, replyTo: fields.email || "", fields: Object.entries(fields).filter(([, v]) => v != null && String(v).trim() !== "").map(([k, v]) => [k, String(v)]), files: await Promise.all(files.map(async (f) => ({ name: f.name, type: f.blob.type || "application/octet-stream", data: await b64(f.blob) }))) });
+      const r = await fetch(url, { method: "POST", body, signal: stop.signal, redirect: "follow" }); return !!(await r.json()).ok;
+    } catch { return false; } finally { clearTimeout(t); }
+  }
+  function mailLink({ subject, fields, files }) {      // the same request as an ordinary email, for when nothing else works
+    let text = Object.entries(fields).filter(([k, v]) => v != null && String(v).trim() !== "" && !/^(3D files?|How it hangs|Files attached)$/.test(k)).map(([k, v]) => `${k}: ${String(v).slice(0, 220)}`).join("\n"); if (text.length > 1400) text = text.slice(0, 1400) + "…";
+    return `mailto:${(Site.content.site.email || "").trim()}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent((files.length ? "(Please attach the saved file amarioworks-request.zip)\n\n" : "") + text)}`;
+  }
+  async function saveFiles(files) { const b = files.length === 1 || typeof CompressionStream === "undefined" ? files : [{ blob: await Site.pack(files), name: "amarioworks-request.zip" }]; for (const f of b) { const a = document.createElement("a"), u = URL.createObjectURL(f.blob); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); } }
   // as soon as someone starts on their contact details, open the line to the email service and fetch the 3D file writer
   document.addEventListener("focusin", (e) => { const i = e.target; if (window.__SITE_DATA__ || !i.matches || !i.matches('input[type="email"], input[autocomplete="name"], input[autocomplete="tel"]')) return;
     const n = Date.now(); if (n - (Site.warmed || 0) > 8000) { Site.warmed = n; document.querySelectorAll("link[data-warm]").forEach((l) => l.remove()); const l = document.createElement("link"); l.rel = "preconnect"; l.href = "https://formsubmit.co"; l.dataset.warm = "1"; document.head.appendChild(l); }
@@ -694,10 +717,13 @@
     const j = Site.outbox, old = document.getElementById("send-note"); if (old) old.remove(); if (!j) return;
     if (parseRoute().view === "thanks") { if (Site.route && Site.route.view === "thanks") { const y = scrollY; Site.render(); window.scrollTo({ top: y, left: 0, behavior: "instant" }); } return; }
     const d = document.createElement("div"); d.id = "send-note"; d.setAttribute("role", "status");
-    d.innerHTML = j.state === "sent" ? "<b>✓ Sent. Thank you!</b>" : j.state === "failed" ? `<b>We couldn't confirm your request was sent.</b><button type="button" class="btn small" data-resend>Finish sending</button>` : `<div class="spin"></div><b>Sending your request… keep the site open.</b>`;
+    d.innerHTML = j.state === "sent" ? "<b>✓ Sent. Thank you!</b>" : j.state === "failed" ? `<b>Your request didn't go through yet.</b><a class="btn small" href="${j.page}">Finish sending</a>` : `<div class="spin"></div><b>Sending your request… keep the site open.</b>`;
     document.body.appendChild(d); if (j.state === "sent") setTimeout(() => d.remove(), 6000);
   }
-  document.addEventListener("click", (e) => { if (e.target.closest("[data-resend]") && Site.outbox && Site.outbox.again) { e.target.closest("[data-resend]").disabled = true; Site.outbox.again(); } });
+  document.addEventListener("click", (e) => {
+    const j = Site.outbox, again = e.target.closest("[data-resend]"), save = e.target.closest("[data-savefiles]"); if (!j || !j.args) return;
+    if (again && j.state === "failed" && j.shown && !byGmail(Site.orderEndpoint())) { again.disabled = true; j.open(); } else if (again && j.state === "failed") { Site.outbox = null; document.querySelectorAll(".send-frame").forEach((f) => f.remove()); Site.sendOrder(j.args); } else if (save) saveFiles(j.args.files).catch(() => null);
+  });
   window.addEventListener("hashchange", () => { const j = Site.outbox; if (j && j.state === "sent") { if (parseRoute().view !== "thanks") Site.outbox = null; } else if (j && parseRoute().view !== "thanks") setTimeout(showOutbox, 0); else { const n = document.getElementById("send-note"); if (n) n.remove(); } });
   window.addEventListener("beforeunload", (e) => { const j = Site.outbox; if (j && (j.state === "sending" || j.state === "slow")) { e.preventDefault(); e.returnValue = ""; } });
 
