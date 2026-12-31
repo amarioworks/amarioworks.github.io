@@ -45,15 +45,19 @@
   /* ---------- the file ---------- */
   const num = (v) => { const s = (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).replace(/0+$/, ""); return s; };
   function Step(title) {
-    const L = [], had = new Map(), add = (s) => { L.push(s); return "#" + L.length; }, same = (s) => { let i = had.get(s); if (!i) had.set(s, (i = add(s))); return i; }, solids = [], txt = (s) => String(s).replace(/[^\x20-\x7e]/g, "-").replace(/'/g, "''").replace(/\\/g, "/");
+    const L = [], had = new Map(), layers = new Map(), add = (s) => { L.push(s); return "#" + L.length; }, same = (s) => { let i = had.get(s); if (!i) had.set(s, (i = add(s))); return i; }, solids = [], txt = (s) => String(s).replace(/[^\x20-\x7e]/g, "-").replace(/'/g, "''").replace(/\\/g, "/");
     const pt = (p) => same(`CARTESIAN_POINT('',(${p.map(num).join()}))`), dir = (p) => { const l = Math.hypot(...p) || 1; return same(`DIRECTION('',(${p.map((v) => num(v / l)).join()}))`); };
     const line = (a, b) => add(`LINE('',${pt(a)},${same(`VECTOR('',${dir([b[0] - a[0], b[1] - a[1], b[2] - a[2]])},1.)`)})`);
     const plane = (p, n) => { const r = Math.abs(n[2]) > 0.9 * Math.hypot(...n) ? [1, 0, 0] : [0, 0, 1], k = (r[0] * n[0] + r[1] * n[1] + r[2] * n[2]) / (n[0] ** 2 + n[1] ** 2 + n[2] ** 2); return add(`PLANE('',${add(`AXIS2_PLACEMENT_3D('',${pt(p)},${dir(n)},${dir(r.map((v, i) => v - n[i] * k))})`)})`); };
     const spline = (P) => add(`B_SPLINE_CURVE_WITH_KNOTS('',3,(${P.map(pt).join()}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.)`);
-    function body(name, M = (x, y, z) => [x, y, z]) {      // M: where the flat drawing sits in space (must not mirror)
+    // a quarter circle drawn as a curve goes out as a real arc, so its center and radius can be read back
+    const v3 = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), KQ = 0.5522847498;
+    const arcOf = (P) => { if (P.length !== 4) return null; const [a, h, g, b] = P, t = v3(h, a, -1), r = Math.hypot(...t) / KQ, c = v3(a, t, 1 / KQ), e = Math.max(1e-6, r * 2e-3); if (!(r > 1e-5) || Math.abs(d3(b, c) - r) > e || d3(g, v3(b, v3(c, b, -1), KQ)) > e || Math.abs(d3(a, b) - r * Math.SQRT2) > e) return null; const o = v3(v3(a, b), c, -1), u = v3(a, o, -1), w = v3(b, o, -1); return { o, r, u, n: [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]] }; };
+    const spot = (o, n, u) => add(`AXIS2_PLACEMENT_3D('',${pt(o)},${dir(n)},${dir(u)})`);
+    function body(name, M = (x, y, z) => [x, y, z], layer = null) {      // M: where the flat drawing sits in space (must not mirror); layer: { name, color } puts the solid on a layer
       const V = new Map(), E = new Map(), faces = [], o = M(0, 0, 0), turn = (a) => { const q = M(...a); return [q[0] - o[0], q[1] - o[1], q[2] - o[2]]; };
       const key = (p) => p.map((v) => Math.round(v * 1e6)).join(), vert = (p) => { const k = key(p); if (!V.has(k)) V.set(k, add(`VERTEX_POINT('',${pt(p)})`)); return V.get(k); };
-      const edge = (P, curve) => { const k = P.map(key).join(";"), r = P.slice().reverse().map(key).join(";"); if (E.has(k)) return [E.get(k), true]; if (E.has(r)) return [E.get(r), false]; const id = add(`EDGE_CURVE('',${vert(P[0])},${vert(P[P.length - 1])},${curve || (P.length === 2 ? line(P[0], P[1]) : spline(P))},.T.)`); E.set(k, id); return [id, true]; };
+      const edge = (P, curve) => { const q = !curve && layer && arcOf(P); const k = P.map(key).join(";"), r = P.slice().reverse().map(key).join(";"); if (E.has(k)) return [E.get(k), true]; if (E.has(r)) return [E.get(r), false]; const id = add(`EDGE_CURVE('',${vert(P[0])},${vert(P[P.length - 1])},${curve || (q ? add(`CIRCLE('',${spot(q.o, q.n, q.u)},${num(q.r)})`) : P.length === 2 ? line(P[0], P[1]) : spline(P))},.T.)`); E.set(k, id); return [id, true]; };
       const bound = (list, outer) => add(`${outer ? "FACE_OUTER_BOUND" : "FACE_BOUND"}('',${add(`EDGE_LOOP('',(${list.map(([id, f]) => add(`ORIENTED_EDGE('',*,*,${id},.${f ? "T" : "F"}.)`)).join()}))`)},.T.)`);
       const face = (bounds, surf, same) => faces.push(add(`ADVANCED_FACE('',(${bounds.join()}),${surf},.${same ? "T" : "F"}.)`));
       const up = (S, z) => S.map((c) => edge(c.map((p) => M(p[0], p[1], z)))), back = (l) => l.slice().reverse().map(([id, f]) => [id, !f]);
@@ -63,9 +67,10 @@
         wall(S, zin, zout) { if (zin === zout) return; const lo = Math.min(zin, zout), hi = Math.max(zin, zout), keep = zin > zout;
           for (const c of S) { const n = c.length - 1, at = (p, z) => M(p[0], p[1], z), a = edge(c.map((p) => at(p, lo))), b = edge(c.map((p) => at(p, hi))), v0 = edge([at(c[0], lo), at(c[0], hi)]), v1 = edge([at(c[n], lo), at(c[n], hi)]), l = [a, v1, [b[0], !b[1]], [v0[0], !v0[1]]], d = sub(c[n], c[0]);
             if (n === 1) face([bound(keep ? l : back(l), true)], plane(at(c[0], lo), turn(keep ? [d[1], -d[0], 0] : [-d[1], d[0], 0])), true);
+            else if (layer && arcOf(c.map((p) => at(p, lo)))) { const q = arcOf(c.map((p) => at(p, lo))), z = turn([0, 0, 1]), left = q.n[0] * z[0] + q.n[1] * z[1] + q.n[2] * z[2] > 0; face([bound(keep ? l : back(l), true)], add(`CYLINDRICAL_SURFACE('',${spot(q.o, z, q.u)},${num(q.r)})`), left === keep); }
             else face([bound(keep ? l : back(l), true)], add(`SURFACE_OF_LINEAR_EXTRUSION('',${spline(c.map((p) => at(p, lo)))},${same(`VECTOR('',${dir(turn([0, 0, 1]))},1.)`)})`), keep); } },
         block(outer, holes, z0, z1) { api.flat(outer, holes, z1); api.flat(outer, holes, z0, true); api.wall(outer, z1, z0); for (const h of holes) api.wall(h, z0, z1); },
-        done() { solids.push(add(`MANIFOLD_SOLID_BREP('${txt(name)}',${add(`CLOSED_SHELL('',(${faces.join()}))`)})`)); },
+        done() { const id = add(`MANIFOLD_SOLID_BREP('${txt(name)}',${add(`CLOSED_SHELL('',(${faces.join()}))`)})`); solids.push(id); if (layer) { if (!layers.has(layer.name)) layers.set(layer.name, { color: layer.color, ids: [] }); layers.get(layer.name).ids.push(id); } },
       };
       return api;
     }
@@ -87,6 +92,7 @@
       const def = add(`PRODUCT_DEFINITION_SHAPE('','',${add(`PRODUCT_DEFINITION('design','',${add(`PRODUCT_DEFINITION_FORMATION('','',${prod})`)},${add(`PRODUCT_DEFINITION_CONTEXT('part definition',${app},'design')`)})`)})`);
       const mm = add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"), dim = add("DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.)"), per = add(`LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),${mm})`), inch = add(`(CONVERSION_BASED_UNIT('INCH',${per})LENGTH_UNIT()NAMED_UNIT(${dim}))`), rad = add("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))"), sr = add("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())"), tol = add(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),${inch},'distance_accuracy_value','')`);
       const ctx = add(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${tol}))GLOBAL_UNIT_ASSIGNED_CONTEXT((${inch},${rad},${sr}))REPRESENTATION_CONTEXT('',''))`), ax = add(`AXIS2_PLACEMENT_3D('',${pt([0, 0, 0])},${dir([0, 0, 1])},${dir([1, 0, 0])})`);
+      if (layers.size) { const styled = []; for (const [n, { color, ids }] of layers) { const st = add(`PRESENTATION_STYLE_ASSIGNMENT((${add(`SURFACE_STYLE_USAGE(.BOTH.,${add(`SURFACE_SIDE_STYLE('',(${add(`SURFACE_STYLE_FILL_AREA(${add(`FILL_AREA_STYLE('',(${add(`FILL_AREA_STYLE_COLOUR('',${add(`COLOUR_RGB('',${color.map((v) => num(v / 255)).join()})`)})`)}))`)})`)}))`)})`)}))`), mine = ids.map((id) => add(`STYLED_ITEM('color',(${st}),${id})`)); styled.push(...mine); add(`PRESENTATION_LAYER_ASSIGNMENT('${txt(n)}','',(${ids.join()}))`); } add(`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(${styled.join()}),${ctx})`); }
       add(`SHAPE_DEFINITION_REPRESENTATION(${def},${add(`ADVANCED_BREP_SHAPE_REPRESENTATION('${txt(title)}',(${[ax, ...solids].join()}),${ctx})`)})`);
       return new Blob([`ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('${txt(title)}'),'2;1');\nFILE_NAME('${txt(title)}.step','${new Date().toISOString().slice(0, 19)}',('AMARIOWORKS'),('AMARIOWORKS'),'','AMARIOWORKS website','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n`, L.map((s, i) => `#${i + 1}=${s};\n`).join(""), "ENDSEC;\nEND-ISO-10303-21;\n"], { type: "model/step" });
     }

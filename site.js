@@ -711,7 +711,7 @@
   // as soon as someone starts on their contact details, open the line to the email service and fetch the 3D file writer
   document.addEventListener("focusin", (e) => { const i = e.target; if (window.__SITE_DATA__ || !i.matches || !i.matches('input[type="email"], input[autocomplete="name"], input[autocomplete="tel"]')) return;
     const n = Date.now(); if (n - (Site.warmed || 0) > 8000) { Site.warmed = n; document.querySelectorAll("link[data-warm]").forEach((l) => l.remove()); const l = document.createElement("link"); l.rel = "preconnect"; l.href = "https://formsubmit.co"; l.dataset.warm = "1"; document.head.appendChild(l); }
-    if (/^#\/(design|carving)/.test(location.hash)) { loadScript("step.js").catch(() => null); if (/slat/.test(location.hash) && window.Slats) window.Slats.warm().catch(() => null); } });
+    if (/^#\/(design|carving)/.test(location.hash)) { loadScript("step.js").catch(() => null); } });
   // tell the customer how it's going: on the thank-you page, or in a small note if they moved on
   function showOutbox() {
     const j = Site.outbox, old = document.getElementById("send-note"); if (old) old.remove(); if (!j) return;

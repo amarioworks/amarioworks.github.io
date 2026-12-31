@@ -207,15 +207,6 @@
     }
     return out;
   }
-  function layFillers(list) {      // laid flat nested into each other, since neighbors have nearly the same curve
-    const GAP = 0.4; let x = 0, prev = null, y = 0, bottom = 0, wide = 0; return list.map((f) => {
-      const s0 = f.pts[0][0], m = f.pts.length - 1, st = f.len / m, at = (P, u) => { const k = clamp(u / st, 0, m), i = Math.min(m - 1, Math.floor(k)); return P[i][1] + (P[i + 1][1] - P[i][1]) * (k - i); };
-      let ny = 0; if (prev) { const N = Math.ceil(Math.max(f.len, prev.len) / 0.4); ny = -1e9; for (let i = 0; i <= N; i++) { const u = i * 0.4, lo = u <= f.len + GAP ? at(f.back, u) : null; if (lo === null) continue; for (const k of [-0.4, -0.2, 0, 0.2, 0.4]) if (u + k >= 0 && u + k <= prev.len) ny = Math.max(ny, prev.y + prev.at(prev.f.pts, u + k) + Math.sqrt(Math.max(0, GAP * GAP - k * k)) + 0.05 - lo); } if (ny < -1e8) ny = prev.y + prev.f.deep + GAP; }
-      const low = Math.min(...f.back.map((q) => q[1])); if (!prev) ny = -low; if (prev && ny + f.deep - bottom > 48) { x += wide + 3; wide = 0; ny = -low; prev = null; }
-      if (!prev) bottom = 0; prev = { f, y: ny, at, len: f.len }; wide = Math.max(wide, f.len); y = Math.max(y, ny + f.deep); return { f, x: x - s0, y: ny, left: x, high: y };
-    });
-  }
-
   /* ---------- 3D ---------- */
   const tex = {};
   function woodTex(name) {
@@ -326,11 +317,7 @@
   }
   const flip = (L) => L.slice().reverse().map((g) => g.slice().reverse());
   function fillLoop(f, fit) { const front = fit(f.pts), back = flip(fit(f.back)), a = back[0][0], b = back[back.length - 1].slice(-1)[0], c = front[0][0], d = front[front.length - 1].slice(-1)[0], L = [...back]; if (Math.hypot(b[0] - c[0], b[1] - c[1]) > 1e-7) L.push([b, c]); L.push(...front); if (Math.hypot(d[0] - a[0], d[1] - a[1]) > 1e-7) L.push([d, a]); return L; }      // a filler's outline: (along, out from the panel)
-  const fillFit = (Q) => (P) => smoothFront({ pts: P, len: P[P.length - 1][0] - P[0][0] }, Q), fillLines = (P) => { const L = (S.pattern === "flat" && !S.models.length ? [P[0], P[P.length - 1]] : slim(P)).slice().reverse(); return plain2(L); };
-  function slim(P) {      // leave out points that sit on straight runs (within 0.004")
-    const keep = new Uint8Array(P.length), st = [[0, P.length - 1]]; keep[0] = keep[P.length - 1] = 1;
-    while (st.length) { const [a, b] = st.pop(), [s0, d0] = P[a], [s1, d1] = P[b]; let m = 0.004, k = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(P[i][1] - d0 - (d1 - d0) * (P[i][0] - s0) / (s1 - s0)); if (e > m) { m = e; k = i; } } if (k > 0) { keep[k] = 1; st.push([a, k], [k, b]); } } return P.filter((_, i) => keep[i]);
-  }
+  const fillFit = (Q) => (P) => smoothFront({ pts: P, len: P[P.length - 1][0] - P[0][0] }, Q);
   /* ---------- production: how the wall is built and hung ----------
      1. Wall strips are screwed to the studs. 2. The back panel sheets are screwed to the strips, with every screw hidden under a slat.
      3. Each slat's hooks go through slots in the panel, then the slat drops (or slides) by DROP and its hooks grip the back of the panel.
@@ -388,10 +375,6 @@
   const sheetLoops = (q) => ({ rim: onWall(square(q.rim)), open: q.inner.map((P) => onWall(square(P))), slots: q.slots.map((h) => onWall(slotLoop(h.p.c, h.a, h.neck))), screws: q.screws.map((c) => onWall(circle(c, JOINT.screw / 2))) });
   const barLoop = (b) => onWall(square([[b.a0, b.b0], [b.a1, b.b0], [b.a1, b.b1], [b.a0, b.b1]]));
   const under = () => JOINT.panel + JOINT.slack + JOINT.lip;
-  function flatSpots() {      // where the sheets and the strips lie in the cutting layout, below the slats: sheets keep their arrangement with 3 inches between them, strips are stacked under those
-    const v = S.dir === "v", B = build(), gap = 3, sheets = B.sheets.map((q) => { const a = (q.i - 1) * gap, l = (q.j - 1) * gap; return { q, dx: v ? a : l, dy: v ? l : a }; }), top = -(S.H + gap * (v ? B.cutsL.length : B.cutsA.length) + 12); let y = top - 14;
-    const bars = B.bars.map((b) => { const w = b.b1 - b.b0, len = b.a1 - b.a0; y -= w + 1.5; return { b, w, len, y }; }); const L = layFillers(stats.fill), high = Math.max(0, ...L.map((q) => q.high)); y -= high + 8; return { sheets, top, bars, fill: L.map((q) => ({ ...q, y: q.y + y })), fillTop: y + high };
-  }
   const half = (q) => { q[0].half = 1; q[1].half = 2; return q; }, keepHalf = (g, n) => { if (g.half) n.half = g.half; return n; };      // half: the two quarters of one half circle, written as a true arc
   const KA = 0.5522847498, relief = ([cx, cy], [ux, uy], [vx, vy]) => half([[[cx + ux, cy + uy], [cx + ux + KA * vx, cy + uy + KA * vy], [cx + vx + KA * ux, cy + vy + KA * uy], [cx + vx, cy + vy]], [[cx + vx, cy + vy], [cx + vx - KA * ux, cy + vy - KA * uy], [cx - ux + KA * vx, cy - uy + KA * vy], [cx - ux, cy - uy]]]);      // a half circle, so a round bit leaves a square seat
   function slatLoop(p, front) {      // the slat's outline: (along, out from the panel); front runs from the far end back to the near end
@@ -404,20 +387,6 @@
     const L = [...A, [A[1][3], B[0][0]], ...B, [B[1][3], C[0][0]], ...C, [C[1][3], D[0][0]], ...D, [D[1][3], A[0][0]]]; return L.map((g, i) => { const n = g.slice(); n[n.length - 1] = L[(i + 1) % L.length][0]; return keepHalf(g, n); });
   }
   // corner points for a polyline: [x, y, bulge]; bulge 1 or -1 makes the next stretch a true half circle
-  const pointsOf = (loop) => loop.flatMap((g, i) => { if (!g.half) return [[g[0][0], g[0][1], 0]]; if (g.half === 2) return []; const a = g[0], m = g[3], b = loop[i + 1][3]; return [[a[0], a[1], (m[0] - a[0]) * (b[1] - m[1]) - (m[1] - a[1]) * (b[0] - m[0]) > 0 ? 1 : -1]]; });
-  const plain2 = (P) => P.slice(1).map((q, i) => [P[i], q]);
-  function layFlat() {      // where each slat goes when they are laid out flat for cutting, in columns about 8 feet high
-    const low = under(), w = Math.max(...stats.list.map((p) => p.len)) + 3; let x = 0, y = 0; return stats.list.map((p) => { const h = p.deep + low + 0.75; if (y && y + h > 96) { y = 0; x += w; } const at = { p, x: x - p.pts[0][0], y: y + low, left: x }; y += h; return at; });
-  }
-  function dxf() {   // every piece laid flat and numbered, plus the back panel with its slots, in inches, for CAD/CAM
-    const o = ["0", "SECTION", "2", "ENTITIES"], f = (v) => v.toFixed(4), pl = (P, layer) => { o.push("0", "POLYLINE", "8", layer, "66", "1", "70", "1", "10", "0", "20", "0", "30", "0"); for (const [a, b, c] of P) { o.push("0", "VERTEX", "8", layer, "10", f(a), "20", f(b), "30", "0"); if (c) o.push("42", String(c)); } o.push("0", "SEQEND", "8", layer); }, tx = (t, x, y, h) => o.push("0", "TEXT", "8", "LABELS", "10", f(x), "20", f(y), "30", "0", "40", String(h), "1", t);
-    for (const { p, x, y, left } of layFlat()) { const line = S.pattern === "flat" && !S.models.length ? [p.pts[0], p.pts[p.pts.length - 1]] : slim(p.pts); pl(pointsOf(slatLoop(p, plain2(line.slice().reverse()))).map(([a, b, c]) => [a + x, b + y, c]), "SLATS"); tx(p.name, left + 1, y + 0.35, 0.5); }
-    const F = flatSpots(), move = (l, dx, dy) => pointsOf(l).map(([a, b, c]) => [a + dx, b + dy, c]);
-    for (const { q, dx, dy } of F.sheets) { const l = sheetLoops(q), Y = dy + F.top; pl(move(l.rim, dx, Y), "PANEL"); for (const h of l.open) pl(move(h, dx, Y), "PANEL"); for (const h of l.slots) pl(move(h, dx, Y), "PANEL_SLOTS"); for (const { round: [a, b, r] } of l.screws) o.push("0", "CIRCLE", "8", "PANEL_SCREW_HOLES", "10", f(a + dx), "20", f(b + Y), "30", "0", "40", f(r)); }
-    for (const { b, w, len, y } of F.bars) { pl([[0, y], [len, y], [len, y + w], [0, y + w]], "WALL_STRIPS"); tx(b.name, 1, y + 0.6, 0.5); }
-    for (const { f: q, x, y, left } of F.fill) { pl(pointsOf(fillLoop(q, fillLines)).map(([a, b, c]) => [a + x, b + y, c]), "FILLERS"); tx(q.name, left + 1, y + q.pts[0][1] - 0.5, 0.3); }
-    o.push("0", "ENDSEC", "0", "EOF"); return new Blob([o.join("\r\n") + "\r\n"], { type: "application/dxf" });
-  }
   function smoothFront(p, Q) {
     const front = [], P = p.pts.map(([s, d]) => [s, d]), n = P.length - 1, straight = P.every(([s, d]) => Math.abs(d - P[0][1] - (P[n][1] - P[0][1]) * (s - P[0][0]) / p.len) < 0.003);
     if (straight) front.push([P[n], P[0]]); else Q.smoothRun(P.slice().reverse(), S.models.length ? 0.012 : 0.004, front);
@@ -425,50 +394,17 @@
     return front;
   }
   async function step() {      // the whole wall, standing up (Z is height): every slat, panel sheet and wall strip is its own named solid
-    await Site.loadScript("step.js"); const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1) => { const b = F.body(name, (x, y, z) => [x, -z, y]); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
-    for (const p of stats.list) { const b = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z]), w = v ? p.c : -p.c; b.block(slatLoop(p, smoothFront(p, Q)), [], w - h, w + h); b.done(); }
-    for (const f of stats.fill) { const b = F.body(`Filler ${f.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z]), w = v ? f.c : -f.c, k = fillT() / 2; b.block(fillLoop(f, fillFit(Q)), [], w - k, w + k); b.done(); }
-    for (const q of B.sheets) { const l = sheetLoops(q); put(q.name, l.rim, [...l.open, ...l.slots, ...l.screws], -J.panel, 0); }
-    for (const b of B.bars) put(b.name, barLoop(b), [], -J.panel - J.strip, -J.panel);
+    await Site.loadScript("step.js"); const LAYER = { slat: { name: "Slats", color: [176, 128, 82] }, fill: { name: "Fillers", color: [90, 80, 70] }, panel: { name: "Back panel", color: [70, 70, 70] }, strip: { name: "Wall strips", color: [200, 165, 80] } }; const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1, on) => { const b = F.body(name, (x, y, z) => [x, -z, y], on); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
+    for (const p of stats.list) { const b = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.slat), w = v ? p.c : -p.c; b.block(slatLoop(p, smoothFront(p, Q)), [], w - h, w + h); b.done(); }
+    for (const f of stats.fill) { const b = F.body(`Filler ${f.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.fill), w = v ? f.c : -f.c, k = fillT() / 2; b.block(fillLoop(f, fillFit(Q)), [], w - k, w + k); b.done(); }
+    for (const q of B.sheets) { const l = sheetLoops(q); put(q.name, l.rim, [...l.open, ...l.slots, ...l.screws], -J.panel, 0, LAYER.panel); }
+    for (const b of B.bars) put(b.name, barLoop(b), [], -J.panel - J.strip, -J.panel, LAYER.strip);
     return F.file();
   }
-  // a native Rhino file: the assembled wall as solids, and the same parts laid flat as closed curves ready to cut
-  let rhinoJob = null;
-  const rhinoLib = () => (rhinoJob ||= (async () => { await Site.loadScript("rhino3dm.min.js"); return window.rhino3dm({ locateFile: (f) => new URL(f, document.baseURI).href }); })().catch((e) => { rhinoJob = null; throw e; }));
-  async function rhinoFile() {
-    const [r] = await Promise.all([Promise.race([rhinoLib(), new Promise((_, no) => setTimeout(() => no(new Error("Rhino writer took too long")), 25000))]), Site.loadScript("step.js")]), Q = window.StepFile, doc = new r.File3dm(), v = S.dir === "v", h = S.t / 2, V3 = (p) => ({ X: p[0], Y: p[1], Z: 0 });
-    const set = doc.settings; set.modelUnitSystem = r.UnitSystem.Inches; set.modelAbsoluteTolerance = 0.001;
-    const layer = {}; for (const [n, c] of [["Slats", [166, 112, 64]], ...(stats.fill.length ? [["Fillers", [90, 80, 70]], ["CUT - Fillers", [230, 120, 0]], ["MARK - Filler goes here", [150, 150, 150]]] : []), ["Back panel", [60, 60, 60]], ["Wall strips", [190, 150, 60]], ["CUT - Slats", [200, 40, 40]], ["CUT - Panel outline", [30, 90, 200]], ["CUT - Panel slots", [20, 140, 80]], ["CUT - Panel screw holes", [200, 60, 180]], ["CUT - Wall strips", [190, 130, 20]], ["Labels", [120, 120, 120]]]) layer[n] = doc.layers.addLayer(n, { r: c[0], g: c[1], b: c[2], a: 255 });
-    const attr = (name, l) => { const a = new r.ObjectAttributes(); a.name = name; a.layerIndex = layer[l]; return a; };
-    const curve = (loop, dx = 0, dy = 0) => { if (loop.round) { const [x, y, q] = loop.round; return new r.ArcCurve(new r.Circle({ X: x + dx, Y: y + dy, Z: 0 }, q)); } const c = new r.PolyCurve(); loop.forEach((g, i) => { if (g.half === 2) return; const P = (g.half ? [g[0], g[3], loop[i + 1][3]] : g).map((p) => V3([p[0] + dx, p[1] + dy])); c.append(g.half ? new r.ArcCurve(new r.Arc(P[0], P[1], P[2])) : P.length === 2 ? new r.LineCurve(P[0], P[1]) : r.NurbsCurve.create(false, 3, P)); }); if (!c.isClosed) throw new Error("open outline"); return c; };
-    const place = (m) => { const x = new r.Transform(0); for (const k of Object.keys(x)) x[k] = 0; return Object.assign(x, m, { M33: 1 }); }, loops = new Map();
-    for (const p of stats.list) { const l = slatLoop(p, smoothFront(p, Q)); loops.set(p, l); const e = r.Extrusion.create(curve(l), S.t, true); if (!e || !e.isSolid) throw new Error("slat " + p.name); e.transform(place(v ? { M02: 1, M03: p.c - h, M11: -1, M20: 1 } : { M00: 1, M11: -1, M22: -1, M23: p.c + h })); doc.objects.addExtrusion(e, attr(`Slat ${p.name}`, "Slats")); }
-    for (const { p, x, y, left } of layFlat()) { const X = x + S.W + 24; doc.objects.addCurve(curve(loops.get(p), X, y), attr(`Slat ${p.name}`, "CUT - Slats")); doc.objects.addTextDot(p.name, { X: left + S.W + 25.5, Y: y + 0.6, Z: 0 }, attr(`Slat ${p.name}`, "Labels")); }
-    const open = (loop, dx, dy) => { const c = new r.PolyCurve(); for (const g of loop) { const P = g.map((p) => V3([p[0] + dx, p[1] + dy])); c.append(P.length === 2 ? new r.LineCurve(P[0], P[1]) : r.NurbsCurve.create(false, 3, P)); } return c; }, spots = new Map(layFlat().map((q) => [q.p, q])), flat = flatSpots();
-    for (const { f, x, y, left } of flat.fill) {
-      const l = fillLoop(f, fillFit(Q)), w = fillT(), e = r.Extrusion.create(curve(l), w, true); if (!e || !e.isSolid) throw new Error("filler " + f.name);
-      e.transform(place(v ? { M02: 1, M03: f.c - w / 2, M11: -1, M20: 1 } : { M00: 1, M11: -1, M22: -1, M23: f.c + w / 2 })); doc.objects.addExtrusion(e, attr(`Filler ${f.name}`, "Fillers"));
-      doc.objects.addCurve(curve(l, x + S.W + 24, y), attr(`Filler ${f.name}`, "CUT - Fillers")); doc.objects.addTextDot(f.name, { X: left + S.W + 22, Y: y + f.pts[0][1] - 0.4, Z: 0 }, attr(`Filler ${f.name}`, "Labels"));
-      const on = spots.get(f.own); if (on) doc.objects.addCurve(open(fillLines(f.pts), on.x + S.W + 24, on.y), attr(`Filler ${f.name} front edge`, "MARK - Filler goes here"));
-    }
-    const J = JOINT, X0 = S.W + 24, F = flat, solid = (rim, holes, name, l, thick, front) => {      // a flat part standing in the wall, its face FRONT inches behind the back of the slats; written the way Rhino writes its own extruded solids, which keeps the file small enough to email
-      // Rhino keeps the outline in a frame of its own choosing and reads the holes in that same frame, so carry each hole into it first
-      const e = r.Extrusion.create(curve(Q.ccw(rim)), thick, true), T = e.getProfileTransformation(0), to = ([x, y]) => { const a = x - T.M03, b = y - T.M13; return [T.M00 * a + T.M10 * b, T.M01 * a + T.M11 * b]; }, into = (c) => { const o = c.map((g) => keepHalf(g, g.map(to))); if (c.round) o.round = [...to(c.round), c.round[2]]; return o; }; for (const q of holes) if (!e.addInnerProfile(curve(into(q)))) throw new Error("hole in " + name); if (!e.isSolid) throw new Error(name);
-      e.transform(place({ M00: 1, M12: -1, M13: front + thick, M21: 1 })); doc.objects.addExtrusion(e, attr(name, l)); };
-    for (const { q, dx, dy } of F.sheets) {
-      const l = sheetLoops(q), X = X0 + dx, Y = F.top + dy, add = (c, on) => doc.objects.addCurve(curve(c, X, Y), attr(q.name, on)); solid(l.rim, [...l.open, ...l.slots, ...l.screws], q.name, "Back panel", J.panel, 0);
-      add(l.rim, "CUT - Panel outline"); for (const c of l.open) add(c, "CUT - Panel outline"); for (const c of l.slots) add(c, "CUT - Panel slots"); for (const c of l.screws) add(c, "CUT - Panel screw holes"); const m = (q.box[0] + q.box[1]) / 2, n = q.box[2] + 1; doc.objects.addTextDot(q.name, { X: X + (v ? m : n), Y: Y + (v ? n : m), Z: 0 }, attr(q.name, "Labels"));
-    }
-    for (const { b, w, len, y } of F.bars) { solid(barLoop(b), [], b.name, "Wall strips", J.strip, J.panel); doc.objects.addCurve(curve(square([[0, y], [len, y], [len, y + w], [0, y + w]]), X0, 0), attr(b.name, "CUT - Wall strips")); doc.objects.addTextDot(b.name, { X: X0 - 8, Y: y + w / 2, Z: 0 }, attr(b.name, "Labels")); }
-    const seen = new Set(), rowY = F.top - 5; for (const p of stats.list) if (!seen.has(p.slat)) { seen.add(p.slat); const k = build().cutsA.filter((c) => c <= p.c).length - 1; doc.objects.addTextDot(String(p.slat), v ? { X: X0 + p.c + k * 3, Y: rowY, Z: 0 } : { X: X0 - 3, Y: F.top + p.c + k * 3, Z: 0 }, attr(`Slat ${p.slat}`, "Labels")); }
-    hanging().forEach((t, i) => doc.objects.addTextDot(`${i + 1}. ${t}`, { X: 0, Y: 0, Z: S.H + 8 + (5 - i) * 6 }, attr("How it hangs", "Labels")));
-    const opt = new r.File3dmWriteOptions(); opt.version = 7; opt.saveUserData = false; const bytes = doc.toByteArray(opt); /* version 7 opens in Rhino 7, 8 and newer */ if (!bytes || bytes.length < 1000) throw new Error("empty file"); return new Blob([bytes], { type: "model/vnd.3dm" });
-  }
-  async function solidFile() { try { return { blob: await rhinoFile(), name: "slat-wall.3dm" }; } catch (err) { console.warn("Rhino file:", err); return { blob: await step(), name: "slat-wall-3d.step" }; } }      // if the Rhino writer can't run in this browser, the order still goes with a STEP file
   const hanging = () => { const J = JOINT, v = S.dir === "v"; return [
     `Screw the ${inch(J.strip)} wall strips to the studs${v ? "" : ". They stand upright, so where one misses a stud, add blocking or use wall anchors rated for the weight"}.`,
     `Screw the ${inch(J.panel)} back panel sheets to the strips, through the small holes. The slats cover the screws.`,
-    ...(stats.fill.length ? [`Before hanging, glue or brad each filler to the ${v ? "right side" : "underside"} of the slat with the same number (F12 goes on slat 12), with its front edge on the marked line. ${v ? "Then hang the slats from left to right" : "Then hang the slats from the top down"}.`] : []),
+    ...(stats.fill.length ? [`Before hanging, glue or brad each filler to the ${v ? "right side" : "underside"} of the slat with the same number (F12 goes on slat 12), lined up the way the 3D file shows. ${v ? "Then hang the slats from left to right" : "Then hang the slats from the top down"}.`] : []),
     v ? `Push each slat's hooks into its slots ${inch(J.drop)} high, then pull it down ${inch(J.drop)}. The hooks grip the back of the panel and its weight keeps it locked.` : `Push each slat's hooks into its slots ${inch(J.drop)} to the right, then slide it left ${inch(J.drop)}. Put one brad or a dab of glue in each slat so it can't slide back.`,
     v ? `Leave ${inch(J.drop)} free above the wall, or the slats can't be lifted on.` : `Leave ${inch(J.drop)} free on the right side, or the slats can't be slid on.`]; };
   const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${B.bars.length} wall strips, ${n} hooks${stats.fill.length ? `, ${stats.fill.length} fillers (${BAND}″ front to back, ${inch(fillT())} thick so the next slat can slide past)` : ""}. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
@@ -481,8 +417,8 @@
     const btn = $("sl-send"); btn.disabled = true; btn.textContent = "Preparing files…"; Site.loading(true);
     try {
       const keep = [R.yaw, R.pitch, R.dist, R.view]; view("angle"); const a = await shot(); view("front"); const b = await shot(); [R.yaw, R.pitch, R.dist] = keep; view(keep[3] || "angle", true); draw();
-      const solid = await solidFile(), P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }], cad = [solid, { blob: dxf(), name: "slat-profiles-inches.dxf" }], big = cad[0].blob.size + cad[1].blob.size > 1.5e6 && typeof CompressionStream !== "undefined"; if (big) files.push({ blob: await Site.pack(cad), name: "slat-wall-files.zip" }); else files.push(...cad); let left = 5 * 1048576; for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
-      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": `${big ? "slat-wall-files.zip (unzip it first), with " : ""}${solid.name}: the assembled wall as solids (slats, ${stats.fill.length ? "fillers, " : ""}back panel, wall strips)${solid.name.endsWith(".3dm") ? ", and every part laid flat to cut, on its own layers" : "; the cutting layout is in the DXF"}`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
+      const solid = { blob: await step(), name: "slat-wall.step" }, P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }], big = solid.blob.size > 1.5e6 && typeof CompressionStream !== "undefined"; files.push(big ? { blob: await Site.pack([solid]), name: "slat-wall-step.zip" } : solid); let left = 5 * 1048576; for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
+      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": `${big ? "slat-wall-step.zip (unzip it first), with " : ""}slat-wall.step: every part as its own solid at true size, standing in place, on layers: Slats, ${stats.fill.length ? "Fillers, " : ""}Back panel, Wall strips`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length} pieces, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(S.gap)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
         Shape: P.label + (P.p.length ? ": " + P.p.map((k) => `${PARAMS[k][0]} ${S[k]}`).join(", ") : ""), Finish: FINISH[S.finish].label, "Back panel": BACK[S.back].label + ", 0.75″ thick, in " + build().sheets.length + " sheet" + (build().sheets.length > 1 ? "s" : ""), ...Object.fromEntries(S.models.map((m, i) => [`3D shape ${i + 1}`, `${m.name}: ${inch(m.w)} × ${inch(modelH(m))}, sticks out ${inch(m.depth)}, center ${inch(m.x)} from the left and ${inch(m.y)} from the floor, turned ${m.yaw}°/${m.pitch}°/${m.roll}°, set back ${m.sink}%`])), "On the wall": S.items.map(itemText).join(" | ") || "Nothing", Material: `about ${stats.sheets} sheets`, Notes: f.notes.trim(), "Files attached": files.map((x) => x.name).join(", ") } });
     } catch (err) { btn.disabled = false; btn.innerHTML = 'Send my slat wall <span class="arr">→</span>'; say(err.message); }
     Site.loading(false);
@@ -772,6 +708,6 @@
       initGL(); render(); attach(); rebuild(false);
     },
     unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
-    _state: S, _dxf: () => dxf().text(), _step: step, _build: build, _rhino: rhinoFile, warm: rhinoLib, _stats: () => stats,
+    _state: S, _step: step, _build: build, _stats: () => stats,
   };
 })();
