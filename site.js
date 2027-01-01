@@ -81,7 +81,7 @@
     if (parts[0] === "work" && parts[1]) return { view: parts[2] ? "item" : "category", cat: parts[1], item: parts[2] };
     if (parts[0] === "work") return { view: "work" };
     if (parts[0] === "carving") return { view: "carving" };
-    if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1], item: parts[2] || "" };
+    if (parts[0] === "design" && DESIGN_PAGES[parts[1]]) return { view: "design", kind: parts[1], item: parts[2] || "", code: parts[3] || "" };
     if (parts[0] === "tools") return { view: "tools" };
     if (parts[0] === "plans") return { view: "plans" };
     if (parts[0] === "invoice") return { view: "invoice" };
@@ -612,9 +612,9 @@
       <div id="design-app" data-kind="${r.kind}"><div class="viewer"><div class="viewer-empty"><div><div class="spin"></div>Loading the designer…</div></div></div></div>
     </div>`;
   }
-  function mountDesigner(kind, item) {
+  function mountDesigner(kind, item, code) {
     const d = DESIGN_PAGES[kind];
-    if (d.flat) return openTool("design-app", "flatpack.js", (el) => window.FlatPack.mount(el, item));
+    if (d.flat) return openTool("design-app", "flatpack.js", (el) => window.FlatPack.mount(el, item, code));
     if (d.slats) return openTool("design-app", "slats.js", (el) => window.Slats.mount(el));
     if (d.concept) return openTool("design-app", "concept.js", (el) => window.Concept.mount(el, kind), false);
     return openTool("design-app", "designers.js", (el) => window.Designers.mount(el, kind));
@@ -950,7 +950,7 @@
     if (r.view === "carving") mountCarving();
     if (r.view === "invoice") openTool("inv-app", "invoice.js", (el) => window.Invoice.mount(el, Site.content.site), false);
     const it = document.getElementById("invoice-tab"); if (it) it.hidden = Site.content.site.invoiceTab === false;
-    if (r.view === "design") mountDesigner(r.kind, r.item);
+    if (r.view === "design") mountDesigner(r.kind, r.item, r.code);
     if (r.view === "tools") wireTools();
     if (r.view === "tools" || r.view === "order") Site.warmTools();
     if (r.view === "product") wireProduct(r);
