@@ -862,3 +862,13 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .sl-plan .sn { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 4; fill: none; }
 .sl-plan .tb { fill: var(--card); stroke: var(--line-2); } .sl-plan .tt { fill: var(--ink); text-transform: none; }
 .sl-plan .sp { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-opacity: .5; cursor: grab; } .sl-plan .sp.on { fill-opacity: .34; stroke-opacity: 1; stroke-width: 2; }
+
+/* slat wall: the selected thing in the 3D view */
+.pill.views.sl-bar[hidden] { display: none !important; }
+.sl-bar { align-items: center; min-width: 0; }
+.sl-bar b { font: 500 12px var(--sans); color: var(--ink); padding: 5px 4px 5px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.sl-bar.tip { pointer-events: none; }
+.sl-bar.tip b { max-width: none; padding-right: 10px; color: var(--ink-2); }
+.pill.views.sl-bar button[data-bar="del"] { background: var(--accent); color: var(--accent-ink); }
+@media (max-width: 600px) { .sl-bar b { max-width: 90px; } .sl-bar.tip b { max-width: 190px; } }
+.sl-plan .it.bn { fill: #7a5233; fill-opacity: 0.72; }

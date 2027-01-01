@@ -23,7 +23,7 @@
     L: ["Wave length (in)", 12, 240, 1], C: ["Side-to-side wave (in)", 24, 400, 1], swing: ["Sway (%)", 0, 100, 5], angle: ["Angle (degrees)", -90, 90, 5], shift: ["Slide the wave (%)", 0, 100, 5], cx: ["Center, across (%)", 0, 100, 5], cy: ["Center, up (%)", 0, 100, 5],
   };
   const ITEMS = {
-    tv: { label: "TV", w: 56.7, h: 31.9, mode: "cut" }, fireplace: { label: "Fireplace", w: 50, h: 20, mode: "cut" }, shelf: { label: "Shelf", w: 48, h: 2, mode: "flat" }, cabinet: { label: "Cabinet", w: 72, h: 18, mode: "cut" },
+    tv: { label: "TV", w: 56.7, h: 31.9, mode: "cut" }, bench: { label: "Bench", w: 72, h: 18, mode: "bench" }, fireplace: { label: "Fireplace", w: 50, h: 20, mode: "cut" }, shelf: { label: "Shelf", w: 48, h: 2, mode: "flat" }, cabinet: { label: "Cabinet", w: 72, h: 18, mode: "cut" },
     window: { label: "Window", w: 36, h: 48, mode: "cut" }, door: { label: "Door", w: 36, h: 80, mode: "cut" }, outlet: { label: "Outlet", w: 3, h: 4.75, mode: "cut" }, other: { label: "Something else", w: 24, h: 24, mode: "cut" },
   };
   const TVS = [32, 43, 50, 55, 65, 75, 77, 85, 98];
@@ -158,9 +158,9 @@
   }
   const reach = (it) => (it.mode === "cut" ? S.clear : 0);
   const seat = (m) => S.pattern === "flat" ? S.max : S.min + (S.max - S.min) * field(clamp(m.x, 0, S.W), clamp(m.y, 0, S.H));      // the slat depth a 3D shape starts from
-  function depthAt(x, y) {
+  function wallAt(x, y) {
     let f = field(x, y);
-    if (S.pattern !== "flat") for (const it of S.items) {      // settle down toward every item so nothing sticks out in front of it
+    if (S.pattern !== "flat") for (const it of S.items) { if (it.type === "bench") continue;      // settle down toward every item so nothing sticks out in front of it
       const g = reach(it), dx = Math.max(it.x - g - x, x - it.x - it.w - g, 0), dy = Math.max(it.y - g - y, y - it.y - it.h - g, 0), d = Math.hypot(dx, dy);
       f *= S.calm > 0 ? smooth(d / S.calm) : d > 0 ? 1 : 0;
     }
@@ -169,6 +169,23 @@
     d += up;
     return d;
   }
+  /* A bench: the slats run out to DEPTH from the floor up to the seat, turn a rounded edge, run flat, and curve up into the wall again. EASE is how far it takes to fade out at each side. */
+  const RISE = 0.06, TOE = 3, benches = () => S.items.filter((it) => it.type === "bench");
+  const sides = (b, x) => { const o = Math.max(b.x - x, x - b.x - b.w, 0); return o <= 0 ? 1 : o >= b.ease ? 0 : 1 - smooth(o / b.ease); };
+  function sit(b, x) {      // the bench as one slat sees it: its seat, and how round its edges are
+    const k = sides(b, x); if (!k) return null; const low = (y) => { const d = wallAt(x, y); return d + (b.depth - TOE * (1 - smooth(y / (b.h * 0.7))) - d) * k; }, room = low(b.h) - wallAt(x, b.h + RISE);
+    return { h: b.h, low, room, r: Math.min(1.25, room * 0.25), R: Math.min(3, room * 0.4) };
+  }
+  function depthAt(x, y, B) {
+    for (const q of B || benches().map((b) => sit(b, x))) {
+      if (!q) continue; const { h, low, room, r, R } = q; if (room < 0.4) { if (y <= h) return low(y); continue; } if (y >= h + RISE + R) continue;
+      if (y <= h - r) return low(y); if (y <= h) return low(y) - r + Math.sqrt(Math.max(0, r * r - (y - h + r) ** 2));
+      if (y < h + RISE) { const a = low(h) - r, b = wallAt(x, h + RISE) + R; return a + (b - a) * (y - h) / RISE; }
+      return wallAt(x, y) + R - Math.sqrt(Math.max(0, R * R - (R - (y - h - RISE)) ** 2));
+    }
+    return wallAt(x, y);
+  }
+  const corner = (q) => { const o = []; if (q.room >= 0.4) { for (let i = 0; i <= 8; i++) o.push(q.h - q.r + q.r * Math.sin(i / 16 * Math.PI)); for (let i = 0; i <= 16; i++) o.push(q.h + RISE + q.R * (1 - Math.cos(i / 32 * Math.PI))); } else o.push(q.h, q.h + RISE); return o; };      // the heights where the bench bends
   /* The wall is closed off left and right by a finished end slat: it runs all the way back to the wall, covers the edge of the panel and the cleats, has no hooks, and is pin nailed on last.
      Upright walls: the first and last slat, so the spacing is evened out to land exactly on both edges. Level walls: an upright board at each side that also covers the slat ends. */
   const layout = () => { const v = S.dir === "v", t = S.t; if (v) { const n = Math.max(2, Math.round((S.W - t) / (t + S.gap)) + 1), pitch = (S.W - t) / (n - 1); return { n, pitch, gap: pitch - t, start: t / 2 }; } const pitch = t + S.gap, n = Math.max(1, Math.floor((S.H - 0.75 + S.gap) / pitch)); return { n, pitch, gap: S.gap, start: (S.H - (n * pitch - S.gap)) / 2 + t / 2 }; };
@@ -186,8 +203,10 @@
       segs = segs.flatMap(([p, q]) => { if (q - p <= JOINT.sheetL + 1e-6) return [[p, q]]; const c = [p, ...cuts.filter((x) => x > p + 4 && x < q - 4), q]; if (c.some((x, i) => i && x - c[i - 1] > JOINT.sheetL + 1e-6)) { const m = Math.ceil((q - p) / JOINT.sheetL); c.splice(1, c.length - 2, ...Array.from({ length: m - 1 }, (_, i) => p + (q - p) * (i + 1) / m)); } return c.slice(1).map((x, i) => [c[i] + (i ? 0.015 : 0), x - (i < c.length - 2 ? 0.015 : 0)]); });      // nothing longer than a sheet
       segs.forEach(([p, q], k) => {
         const m = clamp(Math.ceil((q - p) / (S.models.length ? 0.4 : S.pattern === "flat" ? 200 : 1)), 1, 900), pts = [];
-        for (let j = 0; j <= m; j++) { const s = p + (q - p) * j / m; pts.push([s, upright ? depthAt(c, s) : depthAt(s, c)]); }
-        to.push({ ...tag, name: tag.name + (segs.length > 1 ? (tag.end ? " " : "") + alpha(k) : ""), c, pts, len: q - p, deep: Math.max(...pts.map((a) => a[1])) });
+        const seats = upright ? benches().map((b) => sit(b, c)).filter((b) => b && p < b.h + RISE + b.R) : [], at = []; for (let j = 0; j <= m; j++) at.push(p + (q - p) * j / m);
+        if (seats.length) { const keep = seats.flatMap(corner).filter((x) => x > p + 0.01 && x < q - 0.01); for (const x of keep) at.push(x); at.sort((a, b) => a - b); const fixed = new Set(keep); for (let j = at.length - 2; j > 0; j--) if (!fixed.has(at[j]) && (at[j + 1] - at[j] < 0.05 || at[j] - at[j - 1] < 0.05)) at.splice(j, 1); for (let j = at.length - 2; j > 0; j--) if (at[j + 1] - at[j] < 0.002) at.splice(j, 1); }
+        for (const x of at) pts.push([x, upright ? depthAt(c, x, seats) : depthAt(x, c, [])]);
+        to.push({ ...tag, name: tag.name + (segs.length > 1 ? (tag.end ? " " : "") + alpha(k) : ""), c, pts, len: q - p, deep: Math.max(...pts.map((a) => a[1])), bench: seats.length > 0 });
       });
     };
     const [lo, hi] = along(), cuts = seamsOf(lo, hi).slice(1, -1), tall = seamsOf(0, S.H).slice(1, -1);
@@ -207,12 +226,19 @@
       const next = by.get(v ? n + 1 : n - 1); if (!next) continue; const mine = [];
       for (const p of own) for (const q of next) {
         const a = Math.max(p.pts[0][0], q.pts[0][0]), b = Math.min(p.pts[0][0] + p.len, q.pts[0][0] + q.len); if (b - a < 1) continue;
-        const m = clamp(Math.ceil((b - a) / (S.models.length ? 0.4 : S.pattern === "flat" ? 200 : 1)), 1, 900), A = read(p), B = read(q), pts = []; for (let i = 0; i <= m; i++) { const x = a + (b - a) * i / m; pts.push([x, Math.max(0.25, Math.min(A(x), B(x)) - S.setback)]); }
+        const bench = p.bench || q.bench, m = clamp(Math.ceil((b - a) / (bench ? 0.25 : S.models.length ? 0.4 : S.pattern === "flat" ? 200 : 1)), 1, 900), A = read(p), B = read(q), pts = [], z = bench ? Math.floor(S.setback / ((b - a) / m)) : 0; for (let i = 0; i <= m; i++) { const x = a + (b - a) * i / m; let d = 1e9; for (let k = -z; k <= z; k++) { const u = x + k * (b - a) / m; if (u >= a && u <= b) d = Math.min(d, Math.min(A(u), B(u)) - Math.sqrt(Math.max(0, S.setback ** 2 - (u - x) ** 2))); } pts.push([x, Math.max(0.25, d)]); }      // on a bench it also stays that far below the seat
         const st = (b - a) / m, r = Math.min(m, Math.floor(BAND / st)), back = pts.map(([x], i) => { let d = pts[i][1] - BAND; for (let k = -r; k <= r; k++) { const j = pts[i + k]; if (j) d = Math.min(d, j[1] - Math.sqrt(Math.max(0, BAND * BAND - k * k * st * st))); } return [x, Math.max(0, d)]; });      // the same strength on steep parts as on flat ones
-        mine.push({ slat: n, own: p, c: p.c + (v ? 1 : -1) * (S.t + fillT()) / 2, pts, back, len: b - a, deep: Math.max(...pts.map((q) => q[1])) });
+        mine.push({ slat: n, own: p, bench, c: p.c + (v ? 1 : -1) * (S.t + fillT()) / 2, pts, back, len: b - a, deep: Math.max(...pts.map((q) => q[1])) });
       }
       mine.forEach((f, i) => out.push({ ...f, name: `F${n}${mine.length > 1 ? alpha(i) : ""}` }));
     }
+    return out;
+  }
+  /* Under a bench, a block stands between every two slats just behind the front, from the floor nearly up to the seat. It keeps the tall thin slats from leaning sideways when people sit down. */
+  function blocks(list) {
+    const out = []; if (S.dir !== "v") return out; const all = list.slice().sort((a, b) => a.slat - b.slat);
+    for (const b of benches()) { const top = Math.min(b.h - 2.5, b.h - S.setback - 1.5); if (top < 4) continue;
+      for (const p of all) { const q = all.find((o) => o.slat === p.slat + 1 && o.pts[0][0] < 0.1 && o.len > top); if (!q || p.pts[0][0] > 0.1 || p.len <= top || !sides(b, p.c) || !sides(b, q.c)) continue; const f = Math.min(...[...p.pts, ...q.pts].filter(([s]) => s <= top).map((a) => a[1])); if (f < 8) continue; const y = f - Math.max(1.5, S.fill === "none" ? 0 : S.setback + BAND + 0.5); out.push({ name: `B${p.slat}`, slat: p.slat, c: p.c + (S.t + fillT()) / 2, y, top }); } }
     return out;
   }
   /* ---------- 3D ---------- */
@@ -264,6 +290,7 @@
   function box(w, h, d, x, y, z, m, it) { const me = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); me.position.set(x + w / 2, y + h / 2, z + d / 2); me.castShadow = me.receiveShadow = true; if (it) me.userData.item = it; R.g.add(me); return me; }
   const plain = (c, rough = 0.6, extra) => new THREE.MeshStandardMaterial({ color: lin(c), roughness: rough, ...extra });
   function drawItem(it) {
+    if (it.type === "bench") return;      // the slats make it
     const z = it.mode === "flat" ? S.min + 0.05 : 0.05, { x, y, w, h } = it;
     if (it.type === "tv") { box(w, h, 1.8, x, y, z, plain("#0c0d0f", 0.35), it); box(w - 1, h - 1, 0.06, x + 0.5, y + 0.5, z + 1.8, plain("#14181d", 0.12, { metalness: 0.3 }), it); }
     else if (it.type === "fireplace") { box(w, h, 1.2, x, y, z, plain("#17181a", 0.4), it); box(w - 4, h - 5, 0.05, x + 2, y + 2.5, z + 1.2, plain("#050505", 0.2), it); box(w - 9, h * 0.22, 0.06, x + 4.5, y + 3, z + 1.24, plain("#ff9a3d", 0.6, { emissive: lin("#ff7a1f"), emissiveIntensity: 0.9 }), it).castShadow = false; }
@@ -282,15 +309,25 @@
     box(S.W + 2 * side, top, 1, -side, 0, -2.5, plain("#ddd7cc", 0.95)).castShadow = false; box(S.W + 2 * side, 1, 150, -side, -1, -2.5, material({ tex: "oak" })).castShadow = false; for (const [x, w] of [[-side, side], [S.W, side]]) box(w, 5, 0.7, x, 0, -1.5, plain("#f1eee7", 0.6)).castShadow = false;
     box(S.W - 2 * S.t, S.H, 0.75, S.t, 0, -0.75, S.back === "match" ? material(FINISH[S.finish]) : plain(BACK[S.back].color, 0.95));
     R.g.add(slatMesh(all.list)); R.g.add(slatMesh(all.ends, S.t, undefined, true, -1.5)); all.fill = fillers(S.dir === "v" ? [...all.ends, ...all.list].sort((a, b) => a.slat - b.slat) : all.list); if (all.fill.length) R.g.add(slatMesh(all.fill, fillT(), material(S.fill === "black" ? { color: "#1d1c1b" } : FINISH[S.finish], true))); S.items.forEach(drawItem);
+    all.blocks = blocks([...all.ends, ...all.list]); for (const b of all.blocks) box(fillT(), b.top, BAND, b.c - fillT() / 2, 0, b.y - BAND, material(FINISH[S.finish])).userData.slats = true;
     const big = Math.max(S.W, S.H); R.sun.position.set(-big * 0.75, S.H + big * 0.7, big * 1.0); R.sun.target.position.set(S.W / 2, S.H / 2, 0);
     const c = R.sun.shadow.camera; c.left = c.bottom = -big * 0.95; c.right = c.top = big * 0.95; c.near = 1; c.far = big * 4; c.updateProjectionMatrix();
     if (!keep) view(R.view || "angle", true);
-    totals(all); draw(); if (S.mode !== "3d" && !plan) drawPlan();
+    totals(all); mark(); draw(); if (S.mode !== "3d" && !plan) drawPlan();
   }
   function view(k, quiet) {
     R.view = k; const a = R.cam.aspect || 1.3, need = Math.max(S.H * 1.34, S.W * (k === "side" ? 0.8 : 1.2) / a);
     [R.yaw, R.pitch] = { angle: [-0.62, 0.09], front: [0, 0], side: [-1.22, 0.05] }[k]; R.dist = need / 2 / Math.tan(15 * Math.PI / 180) + 8; R.tgt.set(S.W / 2, S.H * 0.49, 2);
     if (!quiet) draw();
+  }
+  function mark() {      // the picked thing: a box around it in the 3D view, and its buttons
+    const B = $("sl-bar"), sel = parts().find((a) => a.k === S.open);
+    if (B) { B.innerHTML = sel ? `<b>${esc(nameOf(sel))}</b><button type="button" data-bar="copy">Copy</button><button type="button" data-bar="del">Delete</button>` : S.gone ? `<b>${esc(S.gone)} deleted</b><button type="button" data-bar="undo">Undo</button>` : parts().length ? `<b>${matchMedia("(pointer: fine)").matches ? "Click" : "Tap"} an item to move or delete it</b>` : ""; B.classList.toggle("tip", !sel && !S.gone); B.hidden = !B.innerHTML; }
+    if (!R.sc) return; if (R.sel) { R.sc.remove(R.sel); R.sel.children.forEach((c) => c.geometry.dispose()); R.sel.userData.mat.dispose(); R.sel = null; } if (!sel || S.mode !== "3d") return;
+    const [x, y, w, h] = box4(sel.q), z0 = sel.q.mode === "flat" ? S.min : 0, z1 = sel.m ? seat(sel.q) + sel.q.depth : sel.q.type === "bench" ? sel.q.depth : z0 + ({ shelf: 9, cabinet: 15.7 }[sel.q.type] || 2);
+    const D = [w + 1.5, h + 1.5, z1 - z0 + 1], mat = new THREE.MeshBasicMaterial({ color: 0xe8591a, depthTest: false, transparent: true }), T = Math.max(0.5, Math.max(S.W, S.H) / 220); R.sel = new THREE.Group(); R.sel.userData.mat = mat;
+    for (let k = 0; k < 3; k++) for (const u of [-1, 1]) for (const o of [-1, 1]) { const a = (k + 1) % 3, c = (k + 2) % 3, sz = [T, T, T]; sz[k] = D[k] + T; const bar = new THREE.Mesh(new THREE.BoxGeometry(...sz), mat), at = [0, 0, 0]; at[a] = u * D[a] / 2; at[c] = o * D[c] / 2; bar.position.set(...at); bar.renderOrder = 9; R.sel.add(bar); }
+    R.sel.position.set(x + w / 2, y + h / 2, (z0 + z1) / 2 + 0.3); R.sc.add(R.sel);
   }
   const later = (keep = true, ms = 30) => { clearTimeout(timer); timer = setTimeout(() => rebuild(keep), ms); };
   function attach() {
@@ -299,33 +336,43 @@
     const pts = new Map(), ray = new THREE.Raycaster(); let pinch = 0;
     const aim = (e) => { const b = v.getBoundingClientRect(); ray.setFromCamera({ x: (e.clientX - b.left) / b.width * 2 - 1, y: 1 - (e.clientY - b.top) / b.height * 2 }, R.cam); return ray; };
     const onWall = (e, z) => aim(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3());
+    let tap = null;      // where a press started and what was under it; it only counts as a click if the finger stays put
+    const under3d = (e) => {      // what is on the wall under the pointer
+      if (!R.g) return null; const hit = aim(e).intersectObjects(R.g.children)[0]; if (!hit) return null; const it = hit.object.userData.item, p = hit.point; if (it) return { k: "i" + S.items.indexOf(it), q: it, z: p.z };
+      if (p.z < -1 || p.y < 0.01 || p.x < 0 || p.x > S.W || p.y > S.H) return null; const m = S.models.slice().reverse().find((q) => modelAt(q, p.x, p.y, q.C) > 0.4); if (m) return { k: "m" + S.models.indexOf(m), q: m, z: p.z, m: true };
+      const b = benches().find((q) => p.y < q.h + 2 && p.x > q.x - q.ease * 0.5 && p.x < q.x + q.w + q.ease * 0.5); return b ? { k: "i" + S.items.indexOf(b), q: b, z: p.z } : null;
+    };
     v.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button")) return; v.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = null;
-      if (S.grab === "move" && pts.size === 1 && R.g) { const hit = aim(e).intersectObjects(R.g.children)[0], m = hit && S.models.slice().reverse().find((q) => modelAt(q, hit.point.x, hit.point.y, q.C) > 0.4); if (hit && !hit.object.userData.item && m) { const p = onWall(e, hit.point.z); if (p) m.auto = false; pickCard("m" + S.models.indexOf(m)); drag = { m, z: hit.point.z, dx: p.x - m.x, dy: p.y - m.y }; } if (hit && hit.object.userData.item) { const it = hit.object.userData.item, p = onWall(e, hit.point.z); if (p) it.auto = false; pickCard("i" + S.items.indexOf(it)); drag = { it, z: hit.point.z, dx: p.x - it.x, dy: p.y - it.y }; } }
+      if (e.target.closest("button, .sl-bar")) return; v.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); if (drag) end3d(); tap = null; if (pts.size > 1) return;
+      const hit = under3d(e); tap = { x: e.clientX, y: e.clientY, hit }; if (hit && hit.k === S.open) { const p = onWall(e, hit.z); if (p) { drag = { ...hit, dx: p.x - hit.q.x, dy: p.y - hit.q.y, was: now() }; v.style.cursor = "grabbing"; } }
     });
+    const end3d = () => { const d = drag; drag = null; if (d && d.did) { remember(d.was); later(true, 0); } };
     v.addEventListener("pointermove", (e) => {
-      if (!pts.has(e.pointerId)) { if (S.grab !== "move") v.style.cursor = "grab"; else if (e.pointerType === "mouse" && R.g) { const hit = aim(e).intersectObjects(R.g.children.filter((o) => !o.userData.slats))[0]; v.style.cursor = hit && hit.object.userData.item ? "move" : ""; } return; }
-      const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
-      if (pts.size === 1 && drag && drag.m) { const p = onWall(e, drag.z), m = drag.m; if (!p) return; m.x = clamp(Math.round((p.x - drag.dx) * 2) / 2, 0, S.W); m.y = clamp(Math.round((p.y - drag.dy) * 2) / 2, 0, S.H); if (Math.abs(m.x - S.W / 2) < 1.5) m.x = S.W / 2; sync(); later(true, 20); }
-      else if (pts.size === 1 && drag) { const p = onWall(e, drag.z), it = drag.it; if (!p) return; it.x = clamp(Math.round((p.x - drag.dx) * 2) / 2, 0, Math.max(0, S.W - it.w)); it.y = clamp(Math.round((p.y - drag.dy) * 2) / 2, 0, Math.max(0, S.H - it.h)); const mid = (S.W - it.w) / 2; if (Math.abs(it.x - mid) < 1.5) it.x = r1(mid); sync(); if (!drag.busy) { drag.busy = true; const d = drag; requestAnimationFrame(() => { d.busy = false; rebuild(true); }); } }
+      if (!pts.has(e.pointerId)) { if (e.pointerType === "mouse" && R.g && !e.target.closest(".sl-bar")) { const it = (aim(e).intersectObjects(R.g.children.filter((o) => !o.userData.slats))[0] || { object: { userData: {} } }).object.userData.item; v.style.cursor = !it ? "grab" : S.open === "i" + S.items.indexOf(it) ? "move" : "pointer"; } return; }
+      const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap = null;
+      if (pts.size === 1 && drag) {
+        if (tap) return; const p = onWall(e, drag.z), q = drag.q; if (!p) return; const w = drag.m ? 0 : q.w, h = drag.m ? 0 : q.h; drag.did = true; q.auto = false;
+        q.x = clamp(nearest(p.x - drag.dx), 0, Math.max(0, S.W - w)); q.y = clamp(nearest(p.y - drag.dy), 0, Math.max(0, S.H - h)); if (Math.abs(q.x + w / 2 - S.W / 2) < 1.5) q.x = r1((S.W - w) / 2); if (!drag.m) fit(q);
+        sync(); if (!drag.busy) { const d = drag; d.busy = true; requestAnimationFrame(() => { d.busy = false; rebuild(true); }); }
+      }
       else if (pts.size === 1) { R.yaw = clamp(R.yaw - (e.clientX - px) * 0.007, -1.45, 1.45); R.pitch = clamp(R.pitch + (e.clientY - py) * 0.006, -0.15, 1.2); draw(); }
       else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { R.dist = clamp(R.dist * pinch / d, 40, 1800); draw(); } pinch = d; }
     });
-    const up = (e) => { pts.delete(e.pointerId); pinch = 0; drag = null; }; v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up);
+    const up = (e) => { pts.delete(e.pointerId); pinch = 0; if (tap && e.type === "pointerup") pickCard(tap.hit ? tap.hit.k : ""); tap = null; end3d(); }; v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up);
     v.addEventListener("wheel", (e) => { e.preventDefault(); R.dist = clamp(R.dist * Math.exp(e.deltaY * 0.001), 40, 1800); draw(); }, { passive: false });
   }
 
   /* ---------- numbers and files ---------- */
   const tally = () => { const n = {}; for (const it of S.items) { const k = ITEMS[it.type].label; n[k] = (n[k] || 0) + 1; } return Object.entries(n).map(([k, v]) => v > 1 ? `${v} × ${k}` : k).join(", "); };
-  function totals({ list, ends, n, fill = [] }) {
-    const area = list.reduce((a, p) => a + (p.len + 0.5) * (p.deep + under() + 0.4), 0) + ends.reduce((a, p) => a + (p.len + 0.5) * (p.deep + 2), 0) + fill.reduce((a, f) => a + (f.len + 0.5) * (BAND + 0.5), 0), ft = [...list, ...ends].reduce((a, p) => a + p.len, 0) / 12;
-    stats = { list, ends, n, ft, fill, sheets: Math.max(1, Math.ceil(area / (JOINT.sheetW * JOINT.sheetL) / 0.92)) };
+  function totals({ list, ends, n, fill = [], blocks = [] }) {
+    const wide = (p) => p.bench ? (p.deep + Math.max(...p.pts.filter((q) => q[0] > 30).map((q) => q[1]), S.min)) / 2 : p.deep, area = list.reduce((a, p) => a + (p.len + 0.5) * (wide(p) + under() + 0.4), 0) + ends.reduce((a, p) => a + (p.len + 0.5) * (wide(p) + 2), 0) + fill.reduce((a, f) => a + (f.len + 0.5) * (BAND + 0.5), 0), ft = [...list, ...ends].reduce((a, p) => a + p.len, 0) / 12;
+    stats = { list, ends, blocks, n, ft, fill, sheets: Math.max(1, Math.ceil(area / (JOINT.sheetW * JOINT.sheetL) / 0.92)) };
     const s = $("sl-summary"); if (!s) return; const row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== (S.dir === "v" ? n - 2 : n) ? ` (${list.length + (S.dir === "v" ? ends.length : 0)} pieces)` : ""}, ${inch(S.t)} thick`) + row("Ends", "Finished end slat on the left and right, back to the wall") + row("Back panel", "0.75″ thick, hung on French cleats, stands 1.5″ off the wall") + (stats.fill.length ? row("Between the slats", `${S.fill === "black" ? "Black" : "Matching"} filler, set back ${inch(S.setback)}`) : "") + row("Depth", S.models.length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (along()[1] - along()[0] > JOINT.sheetL ? row("Seams", ((c) => `${c.length === 1 ? "One seam in the middle" : `${c.length} seams, evenly spaced`}, ${c.map((x) => inch(Math.round(x * 100) / 100)).join(", ").replace(/, ([^,]*)$/, " and $1")} from the ${S.dir === "v" ? "floor" : "left"}`)(seamsOf(...along()).slice(1, -1))) : "");
+    s.innerHTML = row("Wall", `${inch(S.W)} wide × ${inch(S.H)} high`) + row("Slats", `${n}${list.length !== (S.dir === "v" ? n - 2 : n) ? ` (${list.length + (S.dir === "v" ? ends.length : 0)} pieces)` : ""}, ${inch(S.t)} thick`) + row("Ends", "Finished end slat on the left and right, back to the wall") + row("Back panel", "0.75″ thick, hung on French cleats, stands 1.5″ off the wall") + (stats.fill.length ? row("Between the slats", `${S.fill === "black" ? "Black" : "Matching"} filler, set back ${inch(S.setback)}`) : "") + row("Depth", S.models.length || benches().length ? `up to ${inch(Math.max(...list.map((p) => p.deep)))}` : S.pattern === "flat" ? inch(S.max) : `${inch(S.min)} to ${inch(S.max)}`) + (S.models.length ? row(S.models.length > 1 ? "3D shapes" : "3D shape", S.models.length > 1 ? String(S.models.length) : esc(S.models[0].name)) : "") + (S.items.length ? row("On the wall", tally()) : "") + row("Total slat length", `${Math.round(ft)} ft`) + row("Material", `about ${stats.sheets} sheet${stats.sheets === 1 ? "" : "s"} (4 × 8 ft)`) + (along()[1] - along()[0] > JOINT.sheetL ? row("Seams", ((c) => `${c.length === 1 ? "One seam in the middle" : `${c.length} seams, evenly spaced`}, ${c.map((x) => inch(Math.round(x * 100) / 100)).join(", ").replace(/, ([^,]*)$/, " and $1")} from the ${S.dir === "v" ? "floor" : "left"}`)(seamsOf(...along()).slice(1, -1))) : "");
   }
   const flip = (L) => L.slice().reverse().map((g) => g.slice().reverse());
   function fillLoop(f, fit) { const front = fit(f.pts), back = flip(fit(f.back)), a = back[0][0], b = back[back.length - 1].slice(-1)[0], c = front[0][0], d = front[front.length - 1].slice(-1)[0], L = [...back]; if (Math.hypot(b[0] - c[0], b[1] - c[1]) > 1e-7) L.push([b, c]); L.push(...front); if (Math.hypot(d[0] - a[0], d[1] - a[1]) > 1e-7) L.push([d, a]); return L; }      // a filler's outline: (along, out from the panel)
-  const fillFit = (Q) => (P) => smoothFront({ pts: P, len: P[P.length - 1][0] - P[0][0] }, Q);
+  const fillFit = (Q, bench) => (P) => smoothFront({ bench, pts: P, len: P[P.length - 1][0] - P[0][0] }, Q);
   /* ---------- production: how the wall is built and hung ----------
      1. The wall halves of the French cleats are screwed to the studs, dead level. 2. The other halves and a few spacers are fixed to the back of each panel sheet, with every screw hidden under a slat, and the sheet drops onto the wall.
      3. Each slat's hooks go through slots in the panel, then the slat drops (or slides) by DROP and its hooks grip the back of the panel.
@@ -424,15 +471,17 @@
   // corner points for a polyline: [x, y, bulge]; bulge 1 or -1 makes the next stretch a true half circle
   function smoothFront(p, Q) {
     const front = [], P = p.pts.map(([s, d]) => [s, d]), n = P.length - 1, straight = P.every(([s, d]) => Math.abs(d - P[0][1] - (P[n][1] - P[0][1]) * (s - P[0][0]) / p.len) < 0.003);
-    if (straight) front.push([P[n], P[0]]); else Q.smoothRun(P.slice().reverse(), S.models.length ? 0.012 : 0.004, front);
+    if (straight) front.push([P[n], P[0]]); else if (p.bench) { const R = P.slice().reverse(); let a = 0; const run = (i, j) => { if (j - i === 1) front.push([R[i], R[j]]); else if (j > i) Q.smoothRun(R.slice(i, j + 1), S.models.length ? 0.012 : 0.004, front); }; for (let i = 1; i <= n; i++) { const d = Math.abs(R[i][1] - R[i - 1][1]), l = R[i - 1][0] - R[i][0]; if (d > 0.4 && d > 5 * l) { run(a, i - 1); front.push([R[i - 1], R[i]]); a = i; } } run(a, n); }      // the seat is a true straight line
+    else Q.smoothRun(P.slice().reverse(), S.models.length ? 0.012 : 0.004, front);
     for (const c of front) if (c.length === 4) for (const [q, e, o] of [[c[1], c[0], c[3]], [c[2], c[3], c[0]]]) { const run = (o[0] - e[0]) / 2, x = q[0] - e[0]; if (x * run < 0) q[0] = e[0]; else if (Math.abs(x) > Math.abs(run)) { const f = run / x; q[0] = e[0] + x * f; q[1] = e[1] + (q[1] - e[1]) * f; } }      // a slat's front never doubles back
     return front;
   }
   async function step() {      // the whole wall, standing up (Z is height): every slat, panel sheet, cleat and spacer is its own named solid
-    await Site.loadScript("step.js"); const LAYER = { slat: { name: "Slats", color: [176, 128, 82] }, end: { name: "End slats", color: [120, 82, 50] }, fill: { name: "Fillers", color: [90, 80, 70] }, panel: { name: "Back panel", color: [70, 70, 70] }, wall: { name: "Wall cleats", color: [200, 165, 80] }, cleat: { name: "Panel cleats", color: [225, 120, 50] }, spacer: { name: "Spacers", color: [150, 150, 150] } }; const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1, on) => { const b = F.body(name, (x, y, z) => [x, -z, y], on); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
+    await Site.loadScript("step.js"); const LAYER = { slat: { name: "Slats", color: [176, 128, 82] }, end: { name: "End slats", color: [120, 82, 50] }, fill: { name: "Fillers", color: [90, 80, 70] }, block: { name: "Bench blocks", color: [150, 110, 70] }, panel: { name: "Back panel", color: [70, 70, 70] }, wall: { name: "Wall cleats", color: [200, 165, 80] }, cleat: { name: "Panel cleats", color: [225, 120, 50] }, spacer: { name: "Spacers", color: [150, 150, 150] } }; const Q = window.StepFile, F = Q.Step("AMARIOWORKS Slat wall"), v = S.dir === "v", h = S.t / 2, J = JOINT, B = build(), put = (name, rim, holes, z0, z1, on) => { const b = F.body(name, (x, y, z) => [x, -z, y], on); b.block(Q.ccw(rim), holes.map(Q.ccw), z0, z1); b.done(); };
     for (const p of stats.list) { const b = F.body(`Slat ${p.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.slat), w = v ? p.c : -p.c; b.block(slatLoop(p, smoothFront(p, Q)), [], w - h, w + h); b.done(); }
     for (const p of stats.ends) { const b = F.body(`End slat ${p.name}`, (x, y, z) => [z, -y, x], LAYER.end); b.block(endLoop(p, smoothFront(p, Q)), [], p.c - h, p.c + h); b.done(); }
-    for (const f of stats.fill) { const b = F.body(`Filler ${f.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.fill), w = v ? f.c : -f.c, k = fillT() / 2; b.block(fillLoop(f, fillFit(Q)), [], w - k, w + k); b.done(); }
+    for (const f of stats.fill) { const b = F.body(`Filler ${f.name}`, v ? (x, y, z) => [z, -y, x] : (x, y, z) => [x, -y, -z], LAYER.fill), w = v ? f.c : -f.c, k = fillT() / 2; b.block(fillLoop(f, fillFit(Q, f.bench)), [], w - k, w + k); b.done(); }
+    for (const b of stats.blocks) { const k = fillT() / 2, o = F.body(`Bench block ${b.name}`, (x, y, z) => [x, -z, y], LAYER.block); o.block(Q.ccw(square([[b.c - k, 0], [b.c + k, 0], [b.c + k, b.top], [b.c - k, b.top]])), [], b.y - BAND, b.y); o.done(); }
     for (const q of B.sheets) { const l = sheetLoops(q); put(q.name, l.rim, [...l.open, ...l.slots, ...l.screws], -J.panel, 0, LAYER.panel); }
     for (const c of B.bars) if (c.kind === "spacer") put(c.name, barLoop(c.box), [], -J.panel - J.strip, -J.panel, LAYER.spacer); else { const b = F.body(c.name, (x, y, z) => [z, -y, x], c.kind === "wall" ? LAYER.wall : LAYER.cleat); b.block(Q.ccw(cleatLoop(c)), [], c.x0, c.x1); b.done(); }
     return F.file();
@@ -442,21 +491,22 @@
     `Glue and screw the panel cleats and spacers to the back of each ${inch(J.panel)} panel sheet, through the small holes. The slats cover the screws.`,
     `Lift each sheet onto its cleats, bottom row first. Once it's level, run a long screw through a bottom hole into a stud so it can't be lifted off.${build().bare.length ? ` ${build().bare.join(", ")}: too small for a cleat, screw to the studs through ${inch(J.strip)} spacers.` : ""}`,
     ...(stats.fill.length ? [`Before hanging, glue or brad each filler to the ${v ? "right side" : "underside"} of the slat with the same number (F12 goes on slat 12), lined up the way the 3D file shows${v ? "; F1 goes on the left end slat" : ""}. ${v ? "Then hang the slats from left to right" : "Then hang the slats from the top down"}.`] : []),
+    ...(stats.blocks.length ? [`Bench: glue each block to the right side of the slat with the same number (B12 goes on slat 12), standing on the floor just behind the front, and put glue on its other face as you hang the next slat. The blocks tie the bench slats together so they can't lean. The bench slats must stand firmly on the floor, because the floor carries the weight, so shim any that don't touch. Ease the front edges by hand.`] : []),
     v ? `Push each slat's hooks into its slots ${inch(J.drop)} high, then pull it down ${inch(J.drop)}. The hooks grip the back of the panel and its weight keeps it locked.` : `Push each slat's hooks into its slots ${inch(J.drop)} to the right, then slide it left ${inch(J.drop)}.`,
     `Last, pin nail the finished end slats on the left and right, into the edge of the panel and the ends of the spacers. They reach back to the wall and hide the cleats${v ? "" : ", and they keep the slats from sliding back"}.`,
     v ? `Leave ${inch(J.drop)} free above the wall, or the panel and slats can't be lifted on.${S.H > JOINT.sheetL ? " Hang the lower slats before the ones above them." : ""}` : `Leave ${inch(J.drop)} free on the right side for the slats and ${inch(J.drop)} above for the panel.`]; };
-  const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats with hooks, ${stats.ends.length} end slats without, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${["wall", "panel", "spacer"].map((k) => `${B.bars.filter((b) => b.kind === k).length} ${k === "spacer" ? "spacers" : k + " cleats"}`).join(", ")}, ${n} hooks${stats.fill.length ? `, ${stats.fill.length} fillers (${BAND}″ front to back, ${inch(fillT())} thick so the next slat can slide past)` : ""}. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
+  const jointText = () => { const B = build(), n = B.sheets.reduce((a, q) => a + q.slots.length, 0), glue = stats.list.filter((p) => !hooksOf(p).length).map((p) => p.name); return `${hanging().join(" ")} Parts: ${stats.list.length} slats with hooks, ${stats.ends.length} end slats without, ${B.sheets.length} panel sheet${B.sheets.length > 1 ? "s" : ""}, ${["wall", "panel", "spacer"].map((k) => `${B.bars.filter((b) => b.kind === k).length} ${k === "spacer" ? "spacers" : k + " cleats"}`).join(", ")}, ${n} hooks${stats.fill.length ? `, ${stats.fill.length} fillers (${BAND}″ front to back, ${inch(fillT())} thick so the next slat can slide past)` : ""}${stats.blocks.length ? `, ${stats.blocks.length} bench blocks` : ""}. Cut with a ${bitR() === 0.125 ? "1/4" : "1/8"}″ or smaller bit. Slots are ${JOINT.slack}″ wider than the slat.${glue.length ? ` Too short for hooks, glue these: ${glue.join(", ")}.` : ""}`; };
   function shot() { return new Promise((res) => { draw(); R.r.flush(); const cv = R.r.domElement, o = document.createElement("canvas"), k = Math.min(1, 1600 / cv.width); o.width = cv.width * k; o.height = cv.height * k; const x = o.getContext("2d"); x.fillStyle = "#e9e4da"; x.fillRect(0, 0, o.width, o.height); x.drawImage(cv, 0, 0, o.width, o.height); o.toBlob(res, "image/jpeg", 0.88); }); }
-  const itemText = (it) => `${it.name || (it.type === "tv" && it.size ? `${it.size}″ TV` : ITEMS[it.type].label)}: ${inch(it.w)} × ${inch(it.h)}, ${inch(it.x)} from the left, ${inch(it.y)} from the floor, ${it.mode === "cut" ? `slats stop ${inch(S.clear)} around it` : "slats run flat behind it"}`;
+  const itemText = (it) => it.type === "bench" ? `Bench: seat ${inch(it.w)} wide, ${inch(it.h)} high, sticks out ${inch(it.depth)} from the panel, starts ${inch(it.x)} from the left, fades out over ${inch(it.ease)} at each side` : `${it.name || (it.type === "tv" && it.size ? `${it.size}″ TV` : ITEMS[it.type].label)}: ${inch(it.w)} × ${inch(it.h)}, ${inch(it.x)} from the left, ${inch(it.y)} from the floor, ${it.mode === "cut" ? `slats stop ${inch(S.clear)} around it` : "slats run flat behind it"}`;
   async function send() {
     const f = S.form, note = $("sl-note"), say = (m) => { note.textContent = m; note.classList.add("err"); };
     if (!f.name.trim()) { $("sl-name").focus(); return say("Please add your name."); }
     if (!/^\S+@\S+\.\S+$/.test(f.email.trim())) { $("sl-email").focus(); return say("Please add an email address so we can reply."); }
     const btn = $("sl-send"); btn.disabled = true; btn.textContent = "Preparing files…"; Site.loading(true);
     try {
-      const keep = [R.yaw, R.pitch, R.dist, R.view]; view("angle"); const a = await shot(); view("front"); const b = await shot(); [R.yaw, R.pitch, R.dist] = keep; view(keep[3] || "angle", true); draw();
+      const keep = [R.yaw, R.pitch, R.dist, R.view]; if (R.sel) R.sel.visible = false; view("angle"); const a = await shot(); view("front"); const b = await shot(); [R.yaw, R.pitch, R.dist] = keep; view(keep[3] || "angle", true); mark(); draw();
       const vast = build().sheets.reduce((n, q) => n + q.slots.length, 0) > 2600, solid = { blob: vast ? new Blob([]) : await step(), name: "slat-wall.step" }, P = PATTERNS[S.pattern], files = [{ blob: a, name: "slat-wall-3d.jpg" }, { blob: b, name: "slat-wall-front.jpg" }], big = solid.blob.size > 1.5e6 && typeof CompressionStream !== "undefined"; const sent = big ? { blob: await Site.pack([solid]), name: "slat-wall-step.zip" } : solid, huge = vast || sent.blob.size > 9.1 * 1048576; if (!huge) files.push(sent); let left = Math.min(5 * 1048576, 9.3 * 1048576 - files.reduce((n, x) => n + x.blob.size, 0)); for (const mb of new Set(S.models.map((m) => m.blob).filter(Boolean))) if (mb.size < left) { left -= mb.size; files.push({ blob: mb, name: mb.name }); }
-      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": huge ? "Not attached: this wall is so big that the 3D file is over the email limit. Every setting is listed here, ask the customer to split the wall in two if you need the file" : `${big ? "slat-wall-step.zip (unzip it first), with " : ""}slat-wall.step: every part as its own solid at true size, standing in place, on layers: Slats, End slats, ${stats.fill.length ? "Fillers, " : ""}Back panel, Wall cleats, Panel cleats, Spacers. No part is over ${JOINT.sheetW}″ × ${JOINT.sheetL}″, to leave 1″ clear around a 4 × 8 ft sheet`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length + stats.ends.length} pieces with the two finished ends, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(Math.round(layout().gap * 1000) / 1000)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
+      Site.sendOrder({ subject: `Slat wall design from ${f.name.trim()}`, thanks: "slat-wall", files, fields: { "Project type": "Parametric slat wall", "3D file": huge ? "Not attached: this wall is so big that the 3D file is over the email limit. Every setting is listed here, ask the customer to split the wall in two if you need the file" : `${big ? "slat-wall-step.zip (unzip it first), with " : ""}slat-wall.step: every part as its own solid at true size, standing in place, on layers: Slats, End slats, ${stats.fill.length ? "Fillers, " : ""}${stats.blocks.length ? "Bench blocks, " : ""}Back panel, Wall cleats, Panel cleats, Spacers. No part is over ${JOINT.sheetW}″ × ${JOINT.sheetL}″, to leave 1″ clear around a 4 × 8 ft sheet`, "How it hangs": jointText(), Name: f.name.trim(), email: f.email.trim(), Phone: f.phone.trim(), Wall: `${inch(S.W)} wide × ${inch(S.H)} high`, Slats: `${stats.n} slats, ${stats.list.length + stats.ends.length} pieces with the two finished ends, ${S.dir === "v" ? "up and down" : "side to side"}`, "Slat thickness / gap": `${inch(S.t)} / ${inch(Math.round(layout().gap * 1000) / 1000)}`, "Between the slats": stats.fill.length ? `${S.fill === "black" ? "Black" : "Matching"} filler strips, set back ${inch(S.setback)} from the front` : "Open", Depth: `${inch(S.min)} to ${inch(S.max)}`,
         Shape: P.label + (P.p.length ? ": " + P.p.map((k) => `${PARAMS[k][0]} ${S[k]}`).join(", ") : ""), Finish: FINISH[S.finish].label, "Back panel": BACK[S.back].label + ", 0.75″ thick, in " + build().sheets.length + " sheet" + (build().sheets.length > 1 ? "s" : ""), ...Object.fromEntries(S.models.map((m, i) => [`3D shape ${i + 1}`, `${m.name}: ${inch(m.w)} × ${inch(modelH(m))}, sticks out ${inch(m.depth)}, center ${inch(m.x)} from the left and ${inch(m.y)} from the floor, turned ${m.yaw}°/${m.pitch}°/${m.roll}°, set back ${m.sink}%`])), "On the wall": S.items.map(itemText).join(" | ") || "Nothing", Material: `about ${stats.sheets} sheets`, Notes: f.notes.trim(), "Files attached": files.map((x) => x.name).join(", ") } });
     } catch (err) { btn.disabled = false; btn.innerHTML = 'Send my slat wall <span class="arr">→</span>'; say(err.message); }
     Site.loading(false);
@@ -467,9 +517,12 @@
   const range = (attr, label, v, lo, hi, step) => { const u = /%/.test(label) ? "%" : /degrees/.test(label) ? "°" : "″"; return `<label class="range"><span>${label.replace(/ \((in|%|degrees)\)/, "")}</span><output data-u="${u}">${r1(v)}${u === "″" ? u : ""}</output><input type="range" ${attr} min="${lo}" max="${hi}" step="${step}" value="${r1(v)}"></label>`; };
   const num = (key, label, lo, hi, step) => range(`data-n="${key}"`, label, S[key], lo, hi, step);
   const cardHead = (k, name, size) => `<div class="sl-head"><button type="button" class="sl-open" data-open="${k}" aria-expanded="${S.open === k}"><i></i><b class="sl-name">${esc(name)}</b><span>${size}</span></button><button type="button" class="link-btn" data-copy="${k}">Copy</button><button type="button" class="link-btn" data-del="${k}">Remove</button></div>`;
-  function pickCard(k) { if (S.open === k) return; S.open = k; if (!el) return; el.querySelectorAll("[data-card]").forEach((c) => { const on = c.dataset.card === k; c.querySelector(".sl-body").hidden = !on; c.querySelector(".sl-open").setAttribute("aria-expanded", on); }); }
+  function pickCard(k) { if (S.open === k) return; S.open = k; if (k) S.gone = ""; if (!el) return; el.querySelectorAll("[data-card]").forEach((c) => { const on = c.dataset.card === k; c.querySelector(".sl-body").hidden = !on; c.querySelector(".sl-open").setAttribute("aria-expanded", on); }); mark(); draw(); }
   function itemCard(it, i) {
     const box = (k, label, hi) => range(`data-i="${i}" data-f="${k}"`, label, it[k], k === "w" || k === "h" ? 1 : 0, hi, 0.5);
+    if (it.type === "bench") { const rg = (k, label, lo, hi) => range(`data-i="${i}" data-f="${k}"`, label, it[k], lo, hi, 0.5); return `<div class="item-card" data-card="i${i}">${cardHead("i" + i, "Bench", `${inch(it.w)} × ${inch(it.h)}`)}<div class="sl-body"${S.open === "i" + i ? "" : " hidden"}>
+      <div class="sl-two">${rg("w", "Seat width (in)", 18, S.W)}${rg("h", "Seat height (in)", 14, 24)}${rg("depth", "How far it sticks out (in)", 14, 26)}${rg("ease", "Fade out at the sides (in)", 0, 48)}${rg("x", "From left edge (in)", 0, S.W)}</div>
+      <div class="chips"><button type="button" class="chip" data-mid="${i}">Center it</button></div><p class="tool-note" style="margin:0">The slats flow out to make the seat. It stands on the floor, so the slats run up and down.</p></div></div>`; }
     return `<div class="item-card" data-card="i${i}">${cardHead("i" + i, it.name || ITEMS[it.type].label + (it.type === "tv" && it.size ? ` ${it.size}″` : ""), `${inch(it.w)} × ${inch(it.h)}`)}<div class="sl-body"${S.open === "i" + i ? "" : " hidden"}>
       ${it.type === "tv" ? `<label class="fld">TV size<select data-tv="${i}">${TVS.map((d) => `<option value="${d}"${d === it.size ? " selected" : ""}>${d} inch</option>`).join("")}<option value=""${it.size ? "" : " selected"}>My own measurements</option></select></label>` : ""}
       ${it.type === "other" ? `<label class="fld">What is it?<input data-i="${i}" data-name value="${esc(it.name)}" placeholder="Art, thermostat, speaker…"></label>` : ""}
@@ -499,11 +552,11 @@
     const main = P.p.slice(0, 1), rest = P.p.slice(1), fine = rest.map((k) => num(k, ...PARAMS[k])).join("") + (S.pattern === "flat" ? "" : num("min", "Shallowest (in)", 0.75, 12, 0.25));
     return `
       <div><h3><i>1</i>Wall size</h3><div class="sl-two">${num("W", "Width (in)", 24, 360, 1)}${num("H", "Height (in)", 24, 360, 1)}</div>
-        <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div></div>
+        <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div>${S.dirNote && benches().length ? `<p class="tool-note" style="margin:8px 0 0">The bench needs slats that run up and down. Remove the bench to turn them.</p>` : ""}</div>
       <div><h3><i>2</i>What's on the wall? (optional)</h3>
         <div style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
-        <label class="fld" style="margin-top:12px"><select data-adds aria-label="Add something on the wall"><option value="">+ Add a TV, window, door…</option>${Object.entries(ITEMS).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select></label>
-        ${S.items.length ? `<p class="tool-note" style="margin:10px 0 0">Tap <b>Front</b> on the preview to drag it into place or resize it.</p>` : ""}</div>
+        <label class="fld" style="margin-top:12px"><select data-adds aria-label="Add something on the wall"><option value="">+ Add a TV, bench, window…</option>${Object.entries(ITEMS).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select></label>
+        ${S.items.length ? `<p class="tool-note" style="margin:10px 0 0">Click it on the preview, then drag it or delete it. Tap <b>Front</b> to resize it.</p>` : ""}</div>
       <div><h3><i>3</i>Shape</h3><div class="chips">${Object.entries(PATTERNS).map(([k, t]) => chip("pattern", k, t.label, k === S.pattern)).join("")}</div>
         ${S.pattern === "custom" ? `<div class="chips" style="margin-top:12px"><button type="button" class="chip" data-net="smooth">Smooth it</button><button type="button" class="chip" data-net="flat">Flatten it</button><button type="button" class="chip" data-net="mirror">Mirror left to right</button></div>` : ""}
         <div class="sl-two" style="margin:14px 0 12px">${main.map((k) => num(k, ...PARAMS[k])).join("")}${num("max", S.pattern === "flat" ? "Slat depth (in)" : "Deepest (in)", 0.75, 16, 0.25)}</div>
@@ -572,7 +625,7 @@
     o += `<g clip-path="url(#sl-clip)"><image href="${backdrop()}" x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}" preserveAspectRatio="none"/>`;
     for (const q of S.models) { const a = q.w / q.gn, W = q.gw * a, H = q.gh * a; o += `<image href="${picture(q)}" x="${f1(X(q.x - W / 2))}" y="${f1(Y(q.y + H / 2))}" width="${f1(W * s)}" height="${f1(H * s)}" preserveAspectRatio="none"/>`; }
     o += `<rect x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}" fill="url(#sl-lines)"/>${v ? "" : [0, S.W - S.t].map((x) => `<rect x="${f1(X(x))}" y="${f1(Y(S.H))}" width="${f1(S.t * s)}" height="${f1(S.H * s)}" fill="${FINISH[S.finish].color}"/>`).join("")}</g><path class="gl" d="M${f1(X(0) - 14)} ${f1(Y(0))}H${f1(X(S.W) + 14)}"/><rect x="${f1(X(0))}" y="${f1(Y(S.H))}" width="${f1(S.W * s)}" height="${f1(S.H * s)}" fill="none" stroke="var(--muted)"/>`;
-    for (const it of S.items) { const a = X(it.x), b = Y(it.y + it.h), W = it.w * s, H = it.h * s; o += `<rect class="it" x="${f1(a)}" y="${f1(b)}" width="${f1(W)}" height="${f1(H)}" rx="2"/>`; if (W > 34 && H > 16) o += `<text class="lab" x="${f1(a + W / 2)}" y="${f1(b + H / 2 + 4)}" text-anchor="middle">${esc(it.name || ITEMS[it.type].label)}</text>`; }
+    for (const it of S.items) { const a = X(it.x), b = Y(it.y + it.h), W = it.w * s, H = it.h * s; o += `<rect class="it${it.type === "bench" ? " bn" : ""}" x="${f1(a)}" y="${f1(b)}" width="${f1(W)}" height="${f1(H)}" rx="2"/>`; if (W > 34 && H > 16) o += `<text class="lab" x="${f1(a + W / 2)}" y="${f1(b + H / 2 + 4)}" text-anchor="middle">${esc(it.name || ITEMS[it.type].label)}</text>`; }
     P._front = { s, x0, y1, grips: [] };
     if (sel) {
       const [bx, by, bw, bh] = box4(sel.q), a = X(bx), b = Y(by + bh), W = bw * s, H = bh * s, on = move && move.k === sel.k; if (on && move.snap) { if (move.snap[0]) o += `<path class="sn" d="M${f1(X(S.W / 2))} ${f1(Y(S.H))}V${f1(Y(0))}"/>`; if (move.snap[1]) o += `<path class="sn" d="M${f1(X(0))} ${f1(Y(S.H / 2))}H${f1(X(S.W))}"/>`; }
@@ -586,7 +639,7 @@
     const P = $("sl-plan"); if (!P || S.mode === "3d") return; if (S.mode === "front") { if (P.clientWidth) drawFront(P, P.clientWidth, P.clientHeight); return; } const top = S.mode === "top", w = P.clientWidth, h = P.clientHeight; if (!w) return;
     const sh = shaping(), sel = sh && picked(), at = S.at[S.mode], pos = sh ? clamp(sel.m ? (top ? sel.q.y / S.H : sel.q.x / S.W) : (top ? (sel.q.y + sel.q.h / 2) / S.H : (sel.q.x + sel.q.w / 2) / S.W), 0, 1) : at < 0 ? 0.5 : at, along = top ? S.W : S.H, n = top ? COLS : ROWS, f1 = (v) => v.toFixed(1), rowC = "var(--accent)";
     const dep = (s) => top ? depthAt(s, pos * S.H) : depthAt(pos * S.W, s), base = (i) => { const u = i / (n - 1); return deepOf(S.pattern === "custom" ? (top ? curve(S.net.map((r) => r[i]), pos) : curve(S.net[i], pos)) : field(top ? u * S.W : pos * S.W, top ? pos * S.H : u * S.H)); };
-    let deep = S.max; for (let i = 0; i <= 80; i++) deep = Math.max(deep, dep(i / 80 * along)); if (sh) for (const q of S.models) deep = Math.max(deep, seat(q) + q.depth); const lim = move && move.lim ? move.lim : sh ? Math.max(deep * 1.35, deep + 5) : Math.max(8, deep * 1.25);
+    let deep = S.max; for (let i = 0; i <= 80; i++) deep = Math.max(deep, dep(i / 80 * along)); if (sh) for (const q of S.models) deep = Math.max(deep, seat(q) + q.depth); for (const b of benches()) deep = Math.max(deep, b.depth); const lim = move && move.lim ? move.lim : sh ? Math.max(deep * 1.35, deep + 5) : Math.max(8, deep * 1.25);
     const m = top ? { l: 34, r: 34, t: 132, b: 74 } : { l: 70, r: 26, t: 108, b: 74 }, sA = top ? (w - m.l - m.r) / along : (h - m.t - m.b) / along, sD = Math.min(top ? (h - m.t - m.b) / lim : (w - m.l - m.r) / lim, sA * 9);
     const X = (s, d) => top ? m.l + s * sA : m.l + d * sD, Y = (s, d) => top ? m.t + d * sD : h - m.b - s * sA; let o = "";
     // depth lines
@@ -598,7 +651,7 @@
     if (top === (S.dir === "v")) { const { pitch, n: k, start: s0, gap: G } = layout(); const open = (s) => S.items.some((it) => it.mode === "cut" && (top ? s > it.x - S.clear && s < it.x + it.w + S.clear && pos * S.H > it.y - S.clear && pos * S.H < it.y + it.h + S.clear : s > it.y - S.clear && s < it.y + it.h + S.clear && pos * S.W > it.x - S.clear && pos * S.W < it.x + it.w + S.clear)), fill = S.fill !== "none"; let was = null; for (let i = 0; i < k; i++) { const s = s0 + i * pitch, q = dep(s), a = Math.max(1, S.t * sA); if (open(s)) { was = null; continue; } if (fill && was !== null) { const g = Math.max(0.25, Math.min(was, q) - S.setback), b = Math.max(0, g - BAND), u = s - S.t / 2 - G, z = Math.max(1, G * sA), y0 = top ? 0 : s - S.t / 2; o += top ? `<rect class="fl" fill="${fillTone()}" x="${f1(X(u, 0))}" y="${f1(m.t + b * sD)}" width="${f1(z)}" height="${f1((g - b) * sD)}"/>` : `<rect class="fl" fill="${fillTone()}" x="${f1(m.l + b * sD)}" y="${f1(Y(y0, 0))}" width="${f1((g - b) * sD)}" height="${f1(z)}"/>`; } was = q; o += top ? `<rect class="sl" x="${f1(X(s) - a / 2)}" y="${m.t}" width="${f1(a)}" height="${f1(q * sD)}"/>` : `<rect class="sl" x="${m.l}" y="${f1(Y(s) - a / 2)}" width="${f1(q * sD)}" height="${f1(a)}"/>`; } }
     else { let d = `M${f1(X(0, 0))} ${f1(Y(0, 0))}`; for (let i = 0; i <= 160; i++) { const s = i / 160 * along, q = dep(s); d += `L${f1(X(s, q))} ${f1(Y(s, q))}`; } o += `<path class="sl" d="${d}L${f1(X(along, 0))} ${f1(Y(along, 0))}Z"/>`; if (S.fill !== "none") { let a = "", b = ""; for (let i = 0; i <= 160; i++) { const s = i / 160 * along, g = Math.max(0.25, dep(s) - S.setback), k = Math.max(0, g - BAND); a += `${i ? "L" : "M"}${f1(X(s, g))} ${f1(Y(s, g))}`; b = `L${f1(X(s, k))} ${f1(Y(s, k))}` + b; } o += `<path class="fl" fill="${fillTone()}" fill-opacity=".8" d="${a}${b}Z"/>`; } }
     // what is on the wall, seen from here
-    for (const it of S.items) { const a = top ? it.x : it.y, b = top ? it.w : it.h, hit = top ? pos * S.H >= it.y && pos * S.H <= it.y + it.h : pos * S.W >= it.x && pos * S.W <= it.x + it.w, d0 = it.mode === "flat" ? S.min : 0, d1 = d0 + ({ shelf: 9, cabinet: 15 }[it.type] || 1.8), x = Math.min(X(a, d0), X(a + b, d1)), y = Math.min(Y(a, d0), Y(a + b, d1)); o += `<rect class="it${hit ? "" : " off"}" x="${f1(x)}" y="${f1(y)}" width="${f1(Math.abs(X(a + b, d1) - X(a, d0)))}" height="${f1(Math.abs(Y(a + b, d1) - Y(a, d0)))}"/>`; if (hit) o += top ? `<text class="lab" x="${f1(X(a + b / 2, 0))}" y="${m.t + 13}" text-anchor="middle">${esc(it.name || ITEMS[it.type].label)}</text>` : `<text class="lab" x="${m.l + 5}" y="${f1(Y(a + b / 2, 0) + 4)}">${esc(it.name || ITEMS[it.type].label)}</text>`; }
+    for (const it of S.items) { const a = top ? it.x : it.y, b = top ? it.w : it.h, hit = top ? pos * S.H >= it.y && pos * S.H <= it.y + it.h : pos * S.W >= it.x && pos * S.W <= it.x + it.w, d0 = it.mode === "flat" ? S.min : 0, d1 = d0 + (it.type === "bench" ? it.depth : { shelf: 9, cabinet: 15 }[it.type] || 1.8), x = Math.min(X(a, d0), X(a + b, d1)), y = Math.min(Y(a, d0), Y(a + b, d1)); o += `<rect class="it${hit ? "" : " off"}${it.type === "bench" ? " bn" : ""}" x="${f1(x)}" y="${f1(y)}" width="${f1(Math.abs(X(a + b, d1) - X(a, d0)))}" height="${f1(Math.abs(Y(a + b, d1) - Y(a, d0)))}"/>`; if (hit) o += top ? `<text class="lab" x="${f1(X(a + b / 2, 0))}" y="${m.t + 13}" text-anchor="middle">${esc(it.name || ITEMS[it.type].label)}</text>` : `<text class="lab" x="${m.l + 5}" y="${f1(Y(a + b / 2, 0) + 4)}">${esc(it.name || ITEMS[it.type].label)}</text>`; }
     // the line to shape, and its dots
     if (sh) {      // every 3D shape as seen from here, with a handle for how far it sticks out
       const got = []; for (const a of parts()) {
@@ -657,10 +710,12 @@
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, sel = S.mode === "3d" ? parts().find((a) => a.k === S.open) : picked();
     if (ctrl && !e.shiftKey && (k === "c" || k === "x")) { if (!sel || String(getSelection())) return; e.preventDefault(); clip = { m: sel.m, q: { ...sel.q } }; if (k === "c") { say(`${nameOf(sel)} copied`); drawPlan(); return; } }
     else if (ctrl && !e.shiftKey && k === "v") { if (!clip) return; e.preventDefault(); dropIn(clip); return; }
-    else if (ctrl && !e.shiftKey && k === "z") { const was = past.pop(); if (!was) return; e.preventDefault(); S.items = was.items; S.models = was.models; S.open = was.open; redo(true); drawPlan(); return; }
+    else if (ctrl && !e.shiftKey && k === "z") { if (!past.length) return; e.preventDefault(); undo(); return; }
     else if (ctrl || !(k === "delete" || k === "backspace")) return;
-    if (!sel) return; e.preventDefault(); if (e.repeat) return; remember(); (sel.m ? S.models : S.items).splice(+sel.k.slice(1), 1); S.open = ""; S.modelNote = ""; say(`${nameOf(sel)} removed. Ctrl+Z brings it back`); redo(true); drawPlan();
+    if (!sel) return; e.preventDefault(); if (!e.repeat) drop(sel);
   });
+  function undo() { const was = past.pop(); if (!was) return; S.items = was.items; S.models = was.models; S.open = was.open; S.gone = ""; redo(true); drawPlan(); }
+  function drop(sel) { remember(); (sel.m ? S.models : S.items).splice(+sel.k.slice(1), 1); S.open = ""; S.modelNote = ""; S.gone = nameOf(sel); clearTimeout(drop.t); drop.t = setTimeout(() => { S.gone = ""; if (el) mark(); }, 8000); say(`${nameOf(sel)} removed. Ctrl+Z brings it back`); redo(true); drawPlan(); }
   function wirePlan() {
     const P = $("sl-plan"); new ResizeObserver(() => { if (P.isConnected) drawPlan(); }).observe(P);
     P.addEventListener("click", (e) => { const t = e.target.closest("[data-pe]"); if (t) { S.planEdit = t.dataset.pe; drawPlan(); return; } const b = e.target.closest("[data-lv]"); if (b) { S.at[S.mode] = +b.dataset.lv; drawPlan(); } });
@@ -683,7 +738,7 @@
     el.innerHTML = `<div class="carve"><div class="carve-stage"><div class="viewer" id="sl-view">
         <div class="sl-plan" id="sl-plan" hidden></div>
         <div class="view-tabs" role="group" aria-label="View">${[["3d", "3D"], ["front", "Front"], ["top", "Top"], ["side", "Side"]].map(([k, l]) => `<button type="button" data-mode2="${k}">${l}</button>`).join("")}</div>
-        <div class="viewer-tools" id="sl-tools"><span class="pill views"><button type="button" data-view="angle" title="Turn the wall back to where it started">Reset view</button></span><span class="pill views" role="group" aria-label="What dragging does"><button type="button" data-grab="turn" title="Drag to turn the wall">Turn</button><button type="button" data-grab="move" title="Drag the TV, shelves and 3D shapes to move them">Move</button></span></div></div></div>
+        <div class="viewer-tools" id="sl-tools"><span class="pill views"><button type="button" data-view="angle" title="Turn the wall back to where it started">Reset view</button></span><span class="pill views sl-bar" id="sl-bar" role="group" aria-label="The selected thing" hidden></span></div></div></div>
       <div class="panel"><div id="sl-controls" style="display:grid;gap:22px">${panel()}</div>${Site.more("sl-sum", "Check your choices", `<div class="summary" id="sl-summary"></div>`)}
         <div><h3><i>5</i>Send it to us</h3><div style="display:grid;gap:12px">
           <div class="row2"><label class="fld">Name *<input id="sl-name" autocomplete="name" value="${esc(f.name)}"></label><label class="fld">Phone<input id="sl-phone" type="tel" autocomplete="tel" value="${esc(f.phone)}"></label></div>
@@ -694,8 +749,7 @@
     for (const k of ["name", "phone", "email", "notes"]) $("sl-" + k).addEventListener("input", (e) => (f[k] = e.target.value));
     $("sl-send").addEventListener("click", send);
     el.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => view(b.dataset.view)));
-    const grab = (k) => { S.grab = k; drag = null; $("sl-view").style.cursor = k === "move" ? "" : "grab"; el.querySelectorAll("[data-grab]").forEach((b) => { b.classList.toggle("on", b.dataset.grab === k); b.setAttribute("aria-pressed", b.dataset.grab === k); }); };
-    el.querySelectorAll("[data-grab]").forEach((b) => b.addEventListener("click", () => grab(b.dataset.grab))); grab("turn");
+    $("sl-bar").addEventListener("click", (e) => { const b = e.target.closest("[data-bar]"), sel = parts().find((a) => a.k === S.open); if (!b) return; if (b.dataset.bar === "undo") undo(); else if (sel && b.dataset.bar === "del") drop(sel); else if (sel) dropIn(sel); });
     el.querySelectorAll("#sl-view [data-mode2]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode2)));
     const c = $("sl-controls");
     Site.numberBoxes(c); wireDrop(); sync();
@@ -706,8 +760,9 @@
       else if (d.m) { const m = S.models[+d.mi]; if (!m) return; m[d.m] = v; m.auto = false; if (["yaw", "pitch", "roll"].includes(d.m)) { clearTimeout(scanTimer); scanTimer = setTimeout(() => { scan(m); later(true, 0); }, m.tri.length > 3e6 ? 250 : 40); } else { if (d.m === "sink" || d.m === "soft") shape(m); later(true); } }
     });
     const addItem = (type) => {
-        const t = ITEMS[type], it = { type, w: t.w, h: t.h, mode: t.mode, name: "", x: 0, y: { tv: 40, fireplace: 10, shelf: 24, window: 36, outlet: 14, other: 36 }[type] || 0 }; if (type === "tv") it.size = 65;
+        const t = ITEMS[type], it = { type, w: t.w, h: t.h, mode: t.mode, name: "", x: 0, y: { tv: 40, fireplace: 10, shelf: 24, window: 36, outlet: 14, other: 36 }[type] || 0 }; if (type === "tv") it.size = 65; if (type === "bench") Object.assign(it, { depth: 20, ease: 12 });
         let f = null; for (const k of ["shelf", "cabinet", "other", "fireplace"].includes(type) ? [1, 0.75, 0.5, 0.35] : [1]) { const w = r1(Math.min(t.w, S.W) * k); if ((f = freeSpot(w, Math.min(it.h, S.H), S.W / 2, it.y + it.h / 2))) { it.w = w; break; } }
+        if (type === "bench") { const used = [...S.items, ...S.models].map(box4); f = null; for (const k of [1, 0.75, 0.5]) { const w = r1(Math.min(t.w, S.W * 0.7) * k), at = []; for (let x = 0; x <= S.W - w + 0.01; x += 1) if (!used.some((u) => clash([x, 0, w, it.h + 3], u, 1))) at.push(x); it.w = w; if (at.length) { f = [at.sort((a, b) => Math.abs(a + w / 2 - S.W / 2) - Math.abs(b + w / 2 - S.W / 2))[0], 0]; break; } } }
         if (type === "door") f = null; if (f) [it.x, it.y] = f.map(r1); else it.x = r1((S.W - it.w) / 2);
         fit(it); S.items.push(it); S.items.forEach((q) => (q.auto = false)); S.open = "i" + (S.items.length - 1); redo(true); };
     c.addEventListener("change", (e) => {
@@ -723,20 +778,21 @@
       else if (d.flip) { const m = S.models[+d.flip], t = m.tri = m.tri.slice(); for (let i = 0; i < t.length; i += 3) t[i] = -t[i]; scan(m); later(true); }
       else if (d.mode2) setMode(d.mode2);
       else if (d.net) { netTool(d.net); later(true); drawPlan(); }
-      else if (d.open) { if (S.open === d.open) { S.open = ""; const c2 = b.closest("[data-card]"); c2.querySelector(".sl-body").hidden = true; b.setAttribute("aria-expanded", false); } else pickCard(d.open); }
+      else if (d.open) { if (S.open === d.open) { pickCard(""); } else pickCard(d.open); }
       else if (d.spread) { S.models.forEach((m) => (m.auto = false)); spread(S.models); redo(true); }
       else if (d.swap) pickModel(+d.swap);
       else if (d.mcenter) { const m = S.models[+d.mcenter]; m.x = S.W / 2; m.y = S.H / 2; m.auto = false; sync(); later(true); }
       else if (d.turn) { const [i, k, a] = d.turn.split(","), m = S.models[+i]; m[k] = ((m[k] + +a + 180) % 360 + 360) % 360 - 180; scan(m); sync(); later(true); }
       else if (d.copy) { const i = +d.copy.slice(1); if (d.copy[0] === "m") { if (S.models.length < 12) placeModel({ ...S.models[i] }); } else { const it = { ...S.items[i], auto: false }, f = freeSpot(it.w, it.h, it.x + it.w / 2, it.y + it.h / 2); if (f) [it.x, it.y] = f.map(r1); else { it.x += 4; it.y += 4; } fit(it); S.items.push(it); S.open = "i" + (S.items.length - 1); } redo(true); }
-      else if (d.del) { remember(); (d.del[0] === "m" ? S.models : S.items).splice(+d.del.slice(1), 1); S.open = ""; S.modelNote = ""; redo(true); }
+      else if (d.del) { const a = parts().find((q) => q.k === d.del); if (a) drop(a); }
       else if (d.mid) { const it = S.items[+d.mid]; it.x = r1((S.W - it.w) / 2); redo(true); }
       else if (d.g && d.g.startsWith("mode")) { S.items[+d.g.slice(4)].mode = d.k; redo(true); }
-      else if (d.g) { if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); if (d.g === "pattern" && d.k === "custom") { S.planEdit = "waves"; setMode("top"); } drawPlan(); }
+      else if (d.g === "dir" && d.k === "h" && benches().length) { S.dirNote = true; redo(true); }
+      else if (d.g) { S.dirNote = false; if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); if (d.g === "pattern" && d.k === "custom") { S.planEdit = "waves"; setMode("top"); } drawPlan(); }
     });
     wirePlan(); setMode(S.mode);
   }
-  function fit(it) { it.w = Math.min(it.w, S.W); it.h = Math.min(it.h, S.H); it.x = clamp(it.x, 0, S.W - it.w); it.y = clamp(it.y, 0, S.H - it.h); }
+  function fit(it) { if (it.type === "bench") { it.y = 0; it.h = clamp(it.h, 14, 24); S.dir = "v"; } it.w = Math.min(it.w, S.W); it.h = Math.min(it.h, S.H); it.x = clamp(it.x, 0, S.W - it.w); it.y = clamp(it.y, 0, S.H - it.h); }
 
   window.Slats = {
     async mount(target) {
@@ -746,6 +802,6 @@
       initGL(); render(); attach(); rebuild(false);
     },
     unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
-    _state: S, _step: step, _joint: jointText, _build: build, _stats: () => stats,
+    _state: S, _cam: () => R.cam, _step: step, _joint: jointText, _build: build, _stats: () => stats,
   };
 })();
