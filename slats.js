@@ -188,8 +188,9 @@
   const corner = (q) => { const o = []; if (q.room >= 0.4) { for (let i = 0; i <= 8; i++) o.push(q.h - q.r + q.r * Math.sin(i / 16 * Math.PI)); for (let i = 0; i <= 16; i++) o.push(q.h + RISE + q.R * (1 - Math.cos(i / 32 * Math.PI))); } else o.push(q.h, q.h + RISE); return o; };      // the heights where the bench bends
   /* The wall is closed off left and right by a finished end slat: it runs all the way back to the wall, covers the edge of the panel and the cleats, has no hooks, and is pin nailed on last.
      Upright walls: the first and last slat, so the spacing is evened out to land exactly on both edges. Level walls: an upright board at each side that also covers the slat ends. */
-  const layout = () => { const v = S.dir === "v", t = S.t; if (v) { const n = Math.max(2, Math.round((S.W - t) / (t + S.gap)) + 1), pitch = (S.W - t) / (n - 1); return { n, pitch, gap: pitch - t, start: t / 2 }; } const pitch = t + S.gap, n = Math.max(1, Math.floor((S.H - 0.75 + S.gap) / pitch)); return { n, pitch, gap: S.gap, start: (S.H - (n * pitch - S.gap)) / 2 + t / 2 }; };
+  const layout = () => { const v = S.dir === "v", t = S.t; if (v) { const n = Math.max(3, Math.round((S.W - t) / (t + S.gap)) + 1), pitch = (S.W - t) / (n - 1); return { n, pitch, gap: pitch - t, start: t / 2 }; } const pitch = t + S.gap, n = Math.max(1, Math.floor((S.H - 0.75 + S.gap) / pitch)); return { n, pitch, gap: S.gap, start: (S.H - (n * pitch - S.gap)) / 2 + t / 2 }; };
   const along = () => S.dir === "v" ? [0, S.H] : [S.t, S.W - S.t], over = () => S.dir === "v" ? [S.t, S.W - S.t] : [0, S.H];      // where the hooked slats and the back panel start and stop
+  const slim = () => S.W - 2 * S.t < 16.5;      // level slats this short leave no room for a French cleat beside their hooks
   function pieces() {   // every slat, split where it meets an item
     const v = S.dir === "v", { n, pitch, start } = layout(), out = [], ends = [];
     const make = (c, upright, lo, hi, cuts, tag, to) => {
@@ -302,7 +303,7 @@
     else box(w, h, 1.5, x, y, z, plain("#a9a297"), it);
   }
   function rebuild(keep) {
-    if (!el || !R.r) return;
+    if (!el || !R.r) return; if (slim() && S.dir === "h") { S.dir = "v"; S.dirNote = true; clearTimeout(rebuild.t); rebuild.t = setTimeout(() => el && redo(true), 400); }
     if (R.g) { R.sc.remove(R.g); R.g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
     R.g = new THREE.Group(); R.sc.add(R.g);
     const all = pieces(), side = Math.max(90, S.W * 1.1), top = Math.max(S.H * 1.6, 160);
@@ -489,7 +490,7 @@
   const hanging = () => { const J = JOINT, v = S.dir === "v"; return [
     `Screw the wall cleats to the studs, level, with the long edge up and away from the wall. Their top edges sit ${build().heights.map(inch).join(", ").replace(/, ([^,]*)$/, " and $1")} from the floor.`,
     `Glue and screw the panel cleats and spacers to the back of each ${inch(J.panel)} panel sheet, through the small holes. The slats cover the screws.`,
-    `Lift each sheet onto its cleats, bottom row first. Once it's level, run a long screw through a bottom hole into a stud so it can't be lifted off.${build().bare.length ? ` ${build().bare.join(", ")}: too small for a cleat, screw to the studs through ${inch(J.strip)} spacers.` : ""}`,
+    `Lift each sheet onto its cleats, bottom row first. Once it's level, run a long screw through a bottom hole into a stud so it can't be lifted off.${S.W < 32 ? ` This wall is only ${inch(S.W)} wide, so don't count on hitting two studs: add blocking or use heavy-duty wall anchors where a cleat misses one.` : ""}${build().bare.length ? ` ${build().bare.join(", ")}: too small for a cleat, screw to the studs through ${inch(J.strip)} spacers.` : ""}`,
     ...(stats.fill.length ? [`Before hanging, glue or brad each filler to the ${v ? "right side" : "underside"} of the slat with the same number (F12 goes on slat 12), lined up the way the 3D file shows${v ? "; F1 goes on the left end slat" : ""}. ${v ? "Then hang the slats from left to right" : "Then hang the slats from the top down"}.`] : []),
     ...(stats.blocks.length ? [`Bench: glue each block to the right side of the slat with the same number (B12 goes on slat 12), standing on the floor just behind the front, and put glue on its other face as you hang the next slat. The blocks tie the bench slats together so they can't lean. The bench slats must stand firmly on the floor, because the floor carries the weight, so shim any that don't touch. Ease the front edges by hand.`] : []),
     v ? `Push each slat's hooks into its slots ${inch(J.drop)} high, then pull it down ${inch(J.drop)}. The hooks grip the back of the panel and its weight keeps it locked.` : `Push each slat's hooks into its slots ${inch(J.drop)} to the right, then slide it left ${inch(J.drop)}.`,
@@ -521,7 +522,7 @@
   function itemCard(it, i) {
     const box = (k, label, hi) => range(`data-i="${i}" data-f="${k}"`, label, it[k], k === "w" || k === "h" ? 1 : 0, hi, 0.5);
     if (it.type === "bench") { const rg = (k, label, lo, hi) => range(`data-i="${i}" data-f="${k}"`, label, it[k], lo, hi, 0.5); return `<div class="item-card" data-card="i${i}">${cardHead("i" + i, "Bench", `${inch(it.w)} × ${inch(it.h)}`)}<div class="sl-body"${S.open === "i" + i ? "" : " hidden"}>
-      <div class="sl-two">${rg("w", "Seat width (in)", 18, S.W)}${rg("h", "Seat height (in)", 14, 24)}${rg("depth", "How far it sticks out (in)", 14, 26)}${rg("ease", "Fade out at the sides (in)", 0, 48)}${rg("x", "From left edge (in)", 0, S.W)}</div>
+      <div class="sl-two">${rg("w", "Seat width (in)", Math.min(18, S.W), S.W)}${rg("h", "Seat height (in)", 14, 24)}${rg("depth", "How far it sticks out (in)", 14, 26)}${rg("ease", "Fade out at the sides (in)", 0, 48)}${rg("x", "From left edge (in)", 0, S.W)}</div>
       <div class="chips"><button type="button" class="chip" data-mid="${i}">Center it</button></div><p class="tool-note" style="margin:0">The slats flow out to make the seat. It stands on the floor, so the slats run up and down.</p></div></div>`; }
     return `<div class="item-card" data-card="i${i}">${cardHead("i" + i, it.name || ITEMS[it.type].label + (it.type === "tv" && it.size ? ` ${it.size}″` : ""), `${inch(it.w)} × ${inch(it.h)}`)}<div class="sl-body"${S.open === "i" + i ? "" : " hidden"}>
       ${it.type === "tv" ? `<label class="fld">TV size<select data-tv="${i}">${TVS.map((d) => `<option value="${d}"${d === it.size ? " selected" : ""}>${d} inch</option>`).join("")}<option value=""${it.size ? "" : " selected"}>My own measurements</option></select></label>` : ""}
@@ -551,8 +552,8 @@
     const P = PATTERNS[S.pattern], v = S.dir === "v";
     const main = P.p.slice(0, 1), rest = P.p.slice(1), fine = rest.map((k) => num(k, ...PARAMS[k])).join("") + (S.pattern === "flat" ? "" : num("min", "Shallowest (in)", 0.75, 12, 0.25));
     return `
-      <div><h3><i>1</i>Wall size</h3><div class="sl-two">${num("W", "Width (in)", 24, 360, 1)}${num("H", "Height (in)", 24, 360, 1)}</div>
-        <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div>${S.dirNote && benches().length ? `<p class="tool-note" style="margin:8px 0 0">The bench needs slats that run up and down. Remove the bench to turn them.</p>` : ""}</div>
+      <div><h3><i>1</i>Wall size</h3><div class="sl-two">${num("W", "Width (in)", 12, 360, 1)}${num("H", "Height (in)", 24, 360, 1)}</div>
+        <div class="chips" style="margin-top:12px">${chip("dir", "v", "Slats up and down", v)}${chip("dir", "h", "Slats side to side", !v)}</div>${S.dirNote && (benches().length || slim()) ? `<p class="tool-note" style="margin:8px 0 0">${slim() ? "A wall this narrow needs slats that run up and down." : "The bench needs slats that run up and down. Remove the bench to turn them."}</p>` : ""}</div>
       <div><h3><i>2</i>What's on the wall? (optional)</h3>
         <div style="display:grid;gap:12px">${S.items.map(itemCard).join("")}</div>
         <label class="fld" style="margin-top:12px"><select data-adds aria-label="Add something on the wall"><option value="">+ Add a TV, bench, window…</option>${Object.entries(ITEMS).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select></label>
@@ -787,7 +788,7 @@
       else if (d.del) { const a = parts().find((q) => q.k === d.del); if (a) drop(a); }
       else if (d.mid) { const it = S.items[+d.mid]; it.x = r1((S.W - it.w) / 2); redo(true); }
       else if (d.g && d.g.startsWith("mode")) { S.items[+d.g.slice(4)].mode = d.k; redo(true); }
-      else if (d.g === "dir" && d.k === "h" && benches().length) { S.dirNote = true; redo(true); }
+      else if (d.g === "dir" && d.k === "h" && (benches().length || slim())) { S.dirNote = true; redo(true); }
       else if (d.g) { S.dirNote = false; if (d.g === "pattern") { S.touched = true; if (d.k === "custom") toNet(); } S[d.g] = d.k; redo(true); if (d.g === "pattern" && d.k === "custom") { S.planEdit = "waves"; setMode("top"); } drawPlan(); }
     });
     wirePlan(); setMode(S.mode);
