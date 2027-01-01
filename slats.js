@@ -330,7 +330,7 @@
     for (let k = 0; k < 3; k++) for (const u of [-1, 1]) for (const o of [-1, 1]) { const a = (k + 1) % 3, c = (k + 2) % 3, sz = [T, T, T]; sz[k] = D[k] + T; const bar = new THREE.Mesh(new THREE.BoxGeometry(...sz), mat), at = [0, 0, 0]; at[a] = u * D[a] / 2; at[c] = o * D[c] / 2; bar.position.set(...at); bar.renderOrder = 9; R.sel.add(bar); }
     R.sel.position.set(x + w / 2, y + h / 2, (z0 + z1) / 2 + 0.3); R.sc.add(R.sel);
   }
-  const later = (keep = true, ms = 30) => { clearTimeout(timer); timer = setTimeout(() => rebuild(keep), ms); };
+  const redraw = Site.live((keep) => rebuild(keep)), later = (keep = true) => redraw(keep), rescan = Site.live((m) => { scan(m); later(true); });
   function attach() {
     const v = $("sl-view"); v.prepend(R.r.domElement); ro && ro.disconnect();
     let first = true; ro = new ResizeObserver(() => { const w = v.clientWidth, h = v.clientHeight; R.r.setSize(w, h, false); R.cam.aspect = w / Math.max(1, h); R.cam.updateProjectionMatrix(); if (first && R.g) { first = false; view(R.view || "angle", true); } draw(); }); ro.observe(v);
@@ -758,7 +758,7 @@
       const i = e.target, d = i.dataset, v = parseFloat(i.value); if (i.type !== "range" || !Number.isFinite(v)) return;
       if (d.n) { S[d.n] = v; if (d.n === "min" && S.max < v) S.max = v; if (d.n === "max" && S.min > v) S.min = v; if (d.n === "W" || d.n === "H") { S.items.forEach(fit); for (const m of S.models) { m.x = Math.min(m.x, S.W); m.y = Math.min(m.y, S.H); } } if (["min", "max", "L", "C", "swing", "angle", "shift"].includes(d.n)) S.touched = true; sync(); later(d.n !== "W" && d.n !== "H"); }
       else if (d.f) { const it = S.items[+d.i]; it[d.f] = v; it.auto = false; if (it.type === "tv" && (d.f === "w" || d.f === "h")) { it.size = 0; const t = c.querySelector(`[data-tv="${d.i}"]`); if (t) t.value = ""; } fit(it); sync(); later(true); }
-      else if (d.m) { const m = S.models[+d.mi]; if (!m) return; m[d.m] = v; m.auto = false; if (["yaw", "pitch", "roll"].includes(d.m)) { clearTimeout(scanTimer); scanTimer = setTimeout(() => { scan(m); later(true, 0); }, m.tri.length > 3e6 ? 250 : 40); } else { if (d.m === "sink" || d.m === "soft") shape(m); later(true); } }
+      else if (d.m) { const m = S.models[+d.mi]; if (!m) return; m[d.m] = v; m.auto = false; if (["yaw", "pitch", "roll"].includes(d.m)) rescan(m); else { if (d.m === "sink" || d.m === "soft") shape(m); later(true); } }
     });
     const addItem = (type) => {
         const t = ITEMS[type], it = { type, w: t.w, h: t.h, mode: t.mode, name: "", x: 0, y: { tv: 40, fireplace: 10, shelf: 24, window: 36, outlet: 14, other: 36 }[type] || 0 }; if (type === "tv") it.size = 65; if (type === "bench") Object.assign(it, { depth: 20, ease: 12 });
@@ -802,7 +802,7 @@
       if (el !== target) return;
       initGL(); render(); attach(); rebuild(false);
     },
-    unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
+    unmount() { el = null; redraw.stop(); rescan.stop(); ro && ro.disconnect(); },
     _state: S, _cam: () => R.cam, _step: step, _joint: jointText, _build: build, _stats: () => stats,
   };
 })();

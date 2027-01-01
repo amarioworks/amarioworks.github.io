@@ -878,7 +878,7 @@
       if (was === "none" && !S.frame.set) { S.frame.set = true; S.frame.w = Math.max(0.5, Math.round(Math.min(S.W, S.H) * 0.12 * 4) / 4); }
       renderFrame(); renderAdj(); reframe(S.shape === "oval" && (was === "none") !== (S.frame.k === "none"), was === "none" || S.frame.k === "none");
     }));
-    b.querySelectorAll("[data-fr]").forEach((i) => i.addEventListener("input", () => { S.frame[i.dataset.fr] = parseFloat(i.value); const f = $("cv-full"); if (f) f.textContent = fullSize(); clearTimeout(adjTimer); adjTimer = setTimeout(() => reframe(false, i.dataset.fr === "w"), 160); }));
+    b.querySelectorAll("[data-fr]").forEach((i) => i.addEventListener("input", () => { S.frame[i.dataset.fr] = parseFloat(i.value); const f = $("cv-full"); if (f) f.textContent = fullSize(); restretch(i.dataset.fr === "w"); }));
   }
   function reframe(full, refit) {
     updateSummary(); if (!S.Z) return;
@@ -1193,7 +1193,7 @@
     updateSummary();
   }
   /* number boxes: drawn again whenever a choice changes which ones apply */
-  let adjTimer = 0;
+  const restretch = Site.live((refit) => el && reframe(false, refit)), reshape = Site.live((keep) => el && rebuild(keep), 250);
   function renderAdj() {
     const box = $("cv-adj"); if (!box) return;
     const c = cfg();
@@ -1214,8 +1214,7 @@
       if (a.k === "stock" && v < S.adj.depth + 0.125) { S.adj.stock = Math.ceil((S.adj.depth + 0.125) * 8) / 8; inp.value = S.adj.stock; }
       box.querySelector(`[data-o="${a.k}"]`).textContent = fmt(a, S.adj[a.k]);
       updateSummary();
-      clearTimeout(adjTimer);
-      adjTimer = a.k === "stock" || a.k === "depth" ? setTimeout(() => reframe(false, false), 40) : setTimeout(() => rebuild(true), 220);   // depth and thickness only stretch the finished shape
+      if (a.k === "stock" || a.k === "depth") restretch(false); else reshape(true);   // depth and thickness only stretch the finished shape
     }));
   }
 
@@ -1338,12 +1337,13 @@
       if (g === "invert") S.adj.invert = k === "dark";
       paintControls(); renderAdj(); rebuild(true);
     });
-    const sizeChange = (which) => {
+    const sizeChange = (which, live) => {
       let w = parseFloat($("cv-w").value), h = parseFloat($("cv-h").value);
       if (!(w >= 3)) w = 3; if (!(h >= 3)) h = 3; w = Math.min(60, w); h = Math.min(60, h);
       if (S.lock && S.img) { const ar = S.img.height / S.img.width; if (which === "w") h = Math.round(w * ar * 4) / 4; else w = Math.round(h / ar * 4) / 4; }
-      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); paintItems(); rebuild(false);
+      S.W = w; S.H = h; paintControls(); if ($("cv-full")) $("cv-full").textContent = fullSize(); paintItems(); if (live) reshape(false); else { reshape.stop(); rebuild(false); }
     };
+    for (const k of ["w", "h"]) $("cv-" + k).addEventListener("live", () => sizeChange(k, true));
     $("cv-w").addEventListener("change", () => sizeChange("w"));
     $("cv-h").addEventListener("change", () => sizeChange("h"));
     $("cv-lock").addEventListener("change", (e) => { S.lock = e.target.checked; if (S.lock) sizeChange("w"); });

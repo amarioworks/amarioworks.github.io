@@ -554,7 +554,7 @@
     } catch (err) { console.error(err); status("Couldn't draw the preview: " + err.message, true); }
     if (my === job) { working(false); busy(""); }
   }
-  const later = (ms = 140) => { clearTimeout(timer); timer = setTimeout(() => rebuild(true), ms); };
+  const redraw = Site.live((keep) => el && rebuild(keep), 500), later = (keep = true) => redraw(keep);
   function status(m, err) { const s = $("dz-status"); if (s) { s.textContent = m || ""; s.classList.toggle("err", !!err); } }
 
   /* ---------- outputs ---------- */
@@ -960,12 +960,13 @@
   function rerenderControls() { const c = $("dz-controls"); if (!c) return; const was = c.querySelector(".font-all"), at = was ? was.scrollTop : 0; c.innerHTML = S.kind === "sign" ? panelSign() : panelBoard(); wireControls(); const now = c.querySelector(".font-all"); if (now) now.scrollTop = at; }
   function wireControls() {
     const c = $("dz-controls"); Site.numberBoxes(c); Site.addSliders(c, ["dz-w", "dz-h"]);
-    const num = (id, key, lo, hi) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; if (S.kind === "sign") { const q = v / S[key]; for (const it of S.items) it[key === "W" ? "x" : "y"] *= q; if (q < 1) for (const it of S.items) it.size *= q; } S[key] = v; rebuild(false); }); };
+    const num = (id, key, lo, hi) => { const i = $(id); if (!i) return; let was = null; for (const ev of ["live", "change"]) i.addEventListener(ev, () => { let v = parseFloat(i.value); if (!(v >= lo)) v = lo; v = Math.min(hi, v); i.value = v; was = was || { v: S[key], at: S.items.map((it) => [it, it[key === "W" ? "x" : "y"], it.size]) };      // sizes count from where the drag began, so going back up undoes going down
+      if (S.kind === "sign") { const q = v / was.v; for (const [it, p, size] of was.at) { it[key === "W" ? "x" : "y"] = p * q; it.size = q < 1 ? size * q : size; } } S[key] = v; if (ev === "change") { was = null; redraw.stop(); rebuild(false); } else later(false); }); };
     if (S.kind === "sign") { num("dz-w", "W", 4, 96); num("dz-h", "H", 3, 48); } else { num("dz-w", "W", 6, 36); num("dz-h", "H", 5, 24); }
     const d = $("dz-depth"); if (d) d.addEventListener("input", () => { S.depth = parseFloat(d.value); $("dz-depth-o").textContent = inch(S.depth); later(); });
     c.querySelectorAll("[data-wood]").forEach((q) => q.addEventListener("change", () => { S[q.dataset.wood] = q.value; rebuild(true); }));
-    for (const [id, key] of [["dz-bh", "barH"], ["dz-fd", "footD"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = inch(S[key]); later(60); }); }
-    for (const [id, key] of [["dz-sp", "spacing"], ["dz-th", "thick"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = Math.round(S[key] * 100) + "%"; later(60); }); }
+    for (const [id, key] of [["dz-bh", "barH"], ["dz-fd", "footD"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = inch(S[key]); later(); }); }
+    for (const [id, key] of [["dz-sp", "spacing"], ["dz-th", "thick"]]) { const i = $(id); if (i) i.addEventListener("input", () => { S[key] = parseFloat(i.value); $(id + "-o").textContent = Math.round(S[key] * 100) + "%"; later(); }); }
     if (S._hit) summary();
     const addT = $("dz-add-text");
     if (addT) addT.addEventListener("click", () => {
@@ -997,7 +998,7 @@
         it[f] = inp.type === "range" ? parseFloat(inp.value) : inp.value; if (card.classList.contains("item-text") && $("dz-font-for")) $("dz-font-for").querySelector("span").textContent = it.text || "your text";
         const o = card.querySelector(`[data-o="${f}"]`); if (o) o.textContent = f === "thr" || f === "sx" || f === "sy" ? Math.round(it[f] * 100) + "%" : inch(it[f]);
         if (f === "thr") traceItem(it);
-        later(f === "text" ? 140 : 60);
+        later();
       }));
     });
     c.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { removeEl("item" + b.dataset.del); rerenderControls(); rebuild(true); }));

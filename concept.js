@@ -261,12 +261,12 @@
     const sh = R3.sun.shadow.camera; sh.left = sh.bottom = -R * 1.3; sh.right = sh.top = R * 1.3; sh.near = 1; sh.far = R * 6; sh.updateProjectionMatrix();
     R3.fill.position.set(c.x + R, c.y - R * 0.6, c.z + R * 0.4);
     R3.minD = R * 0.6; R3.maxD = R * 6;
-    if (!keepView) { const asp = R3.cam.aspect || 1.3; R3.dist = R * (asp < 1 ? 3.3 : 2.5); R3.th = -Math.PI / 2 - (isCab() ? 0.45 : 0.62); R3.ph = isCab() ? 1.3 : 1.15; }
+    if (!keepView || keepView === "fit") { const asp = R3.cam.aspect || 1.3; R3.dist = R * (asp < 1 ? 3.3 : 2.5); if (!keepView) R3.th = -Math.PI / 2 - (isCab() ? 0.45 : 0.62); if (!keepView) R3.ph = isCab() ? 1.3 : 1.15; }
     else R3.dist = Math.min(R3.maxD, Math.max(R3.minD, R3.dist));
     draw(); summary();
     const v = $("cz-vbar"); if (v) v.hidden = true;
   }
-  const later = (keep = true, ms = 60) => { const v = $("cz-vbar"); if (v) v.hidden = false; clearTimeout(timer); timer = setTimeout(() => rebuild(keep), ms); };
+  const redraw = Site.live((keep) => rebuild(keep)), later = (keep = true) => redraw(keep);
   function attachViewer() {
     const view = $("cz-view"); if (!view || !R3.r) return;
     view.prepend(R3.r.domElement);
@@ -478,7 +478,7 @@
       else S[g] = k;
       rerender(); later(!refit, 10);
     }));
-    const bind = (id, key, lim) => { const i = $(id); if (i) i.addEventListener("change", () => { let v = parseFloat(i.value); if (!(v >= lim[0])) v = lim[0]; v = Math.min(lim[1], v); i.value = v; S[key] = v; later(false, 10); }); };
+    const bind = (id, key, lim) => { const i = $(id); if (i) for (const ev of ["live", "change"]) i.addEventListener(ev, () => { let v = parseFloat(i.value); if (!(v >= lim[0])) v = lim[0]; v = Math.min(lim[1], v); i.value = v; S[key] = v; later("fit"); }); };
     if (!isCab()) { const L = PIECES[S.piece].lim; bind("cz-W", "W", L.W); bind("cz-D", "D", L.D); bind("cz-H", "H", L.H); }
     else if (CABS[S.piece].count) {
       const total = () => S.nBase + S.nUpper + S.nTall;
@@ -513,7 +513,7 @@
   window.addEventListener("themechange", () => window.Concept && window.Concept.retheme());
   window.Concept = {
     mount(target, kind) { el = target; S = fresh(kind); render(); },
-    unmount() { el = null; clearTimeout(timer); ro && ro.disconnect(); },
+    unmount() { el = null; redraw.stop(); ro && ro.disconnect(); },
     retheme() { if (el && S && S.open3d && R3.r && G) rebuild(true); },
     get _state() { return S; },
   };

@@ -833,12 +833,19 @@
       r.before(wrap);
     }
   };
+  // redraw while a slider moves: as often as the device can keep up. If one redraw takes longer than `slow`, wait for a pause in the drag instead
+  Site.live = (fn, slow = 350) => {
+    let t = 0, busy = false, next = null, cost = 0, end = 0;
+    const plan = () => { if (busy || !next) return; if (cost > slow) { clearTimeout(t); t = setTimeout(go, 160); } else if (!t) t = setTimeout(go, Math.max(0, Math.min(120, cost * 0.35) - (performance.now() - end))); };
+    const go = async () => { t = 0; const a = next; next = null; if (!a) return; busy = true; const s = performance.now(); try { await fn(...a); } catch (err) { console.error(err); } end = performance.now(); cost = end - s; busy = false; plan(); };
+    const call = (...a) => { next = next ? a.map((v, i) => next[i] === false ? false : v) : a; plan(); }; call.stop = () => { clearTimeout(t); t = 0; next = null; }; return call;
+  };
   // width and height boxes get a slider too
   Site.addSliders = (root, ids) => {
     for (const id of ids) {
       const box = root.querySelector("#" + id); if (!box || box.dataset.slid) continue; box.dataset.slid = "1";
       const s = document.createElement("input"); s.type = "range"; s.className = "size-slide"; s.min = box.min; s.max = box.max; s.step = Math.max(0.25, +box.step || 0.5); s.value = box.value; s.setAttribute("aria-label", box.closest("label") ? box.closest("label").textContent.trim() : "Size");
-      s.addEventListener("input", () => { box.value = s.value; }); s.addEventListener("change", () => { box.value = s.value; box.dispatchEvent(new Event("change", { bubbles: true })); });
+      s.addEventListener("input", () => { box.value = s.value; box.dispatchEvent(new Event("live", { bubbles: true })); }); s.addEventListener("change", () => { box.value = s.value; box.dispatchEvent(new Event("change", { bubbles: true })); });
       box.addEventListener("change", () => setTimeout(() => (s.value = box.value), 0)); box.after(s);
     }
   };
