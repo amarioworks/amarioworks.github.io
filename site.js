@@ -227,7 +227,7 @@
   }
 
   /* ---------- order page: pick a category, then a form made for it ---------- */
-  const PICS = { furniture: "table", carving: "mountain", slat: "slat", sign: "house-number", handmade: "tray", repair: "refinish", other: "woods", "#/carving": "mountain", "#/design/slat": "slat", "#/design/sign": "house-number", "#/design/board": "cutting-board", "#/design/flatpack": "flatpack", "#/design/furniture": "drawing" };
+  const PICS = { furniture: "table", carving: "mountain", slat: "slat", sign: "house-number", handmade: "tray", repair: "refinish", other: "woods", "#/carving": "mountain", "#/design/slat": "slat", "#/design/sign": "house-number", "#/design/board": "cutting-board", "#/design/flatpack": "flatpack", "#/design/mantel": "mantel", "#/design/furniture": "drawing" };
   const cardPic = (k) => PICS[k] ? `<span class="oc-img"><img src="images/sample-${PICS[k]}.svg" alt="" loading="lazy" onerror="this.parentNode.remove()"></span>` : "";
   const ORDER_CATS = [
     { k: "furniture", title: "Furniture, cabinetry & built-ins", text: "Tables, desks, benches, shelving, kitchens, vanities, closets and built-ins.", icon: "M4 10h16M6 10v8M18 10v8M4 7h16v3H4z", link: "#/design/furniture", badge: "Get a drawing",
@@ -400,6 +400,7 @@
   const TOOL_LINKS = [
     ["#/carving", "Carving designer", "Upload a picture, add text and shapes, and see it as a 3D carving.", "M4 18l5-6 4 4 3-3 4 5M4 4h16v16H4zM9 9h.01"],
     ["#/design/slat", "Slat wall designer", "Shape a wavy slat wall around your TV and see it in 3D.", "M4 4v16M8 4v16M12 4v16M16 4v16M20 4v16"],
+    ["#/design/mantel", "Fireplace mantel designer", "Get mantel designs made to fit your fireplace, with built-ins and paneling around it.", "M3 6h18M5 6v14M19 6v14M5 10h14M9 20v-6h6v6M3 20h18"],
     ["#/design/flatpack", "Flat pack furniture", "A catalog of chairs, tables, shelves and more. Pick one, set the size and order it.", "M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4"],
     ["#/design/sign", "Sign designer", "Text, lettering, shape and wood for a carved sign.", "M3 7h18v9H3zM12 16v5M8 11h8"],
     ["#/design/board", "Cutting board designer", "Size, woods, pattern and engraving.", "M5 6h11a3 3 0 0 1 3 3v7a2 2 0 0 1-2 2H5zM19 10h2"],
@@ -578,7 +579,7 @@
     return `<div class="wrap thanks fade-in">
       <div class="tick">✓</div>
       <h1>Thanks, we got it.</h1>
-      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "slat-wall" ? "Your slat wall design is on its way to us." : r.what === "flat-pack" ? "Your flat pack order is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
+      <p>${r.what === "carving" ? "Your carving design is on its way to us." : r.what === "sign" ? "Your sign design is on its way to us." : r.what === "slat-wall" ? "Your slat wall design is on its way to us." : r.what === "mantel" ? "Your fireplace design is on its way to us." : r.what === "flat-pack" ? "Your flat pack order is on its way to us." : r.what === "cutting-board" ? "Your cutting board design is on its way to us." : r.what === "shop" ? "Your order request is on its way to us. We'll email you to confirm the details and price." : r.what === "drawing" ? "Your request is on its way to us. We'll email you a drawing to review before anything is built." : r.what === "furniture" || r.what === "cabinetry" ? "Your concept is on its way to us." : "Your request is on its way to us."} We'll get back to you within two business days, usually sooner.</p>
       <p class="muted">Haven't heard from us by then? ${Site.content.site.email ? `Our email is <b>${esc(Site.content.site.email)}</b>` : ""}${Site.content.site.phone ? `, or call <a href="tel:${esc(Site.content.site.phone.replace(/[^\d+]/g, ""))}">${esc(Site.content.site.phone)}</a>` : ""}.</p>
       <div class="hero-actions" style="justify-content:center"><a class="btn" href="#/work">See our work</a><a class="btn ghost" href="#/">Back to home</a></div>
     </div>`;
@@ -600,6 +601,7 @@
     furniture: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
     cabinet: { kicker: "Furniture, cabinetry & built-ins", title: "Request a drawing", concept: true, text: "Tell us what you want and add reference pictures and photos of the space it's going in. We'll draw it up and email you a drawing to review. Nothing is built until you approve it." },
     flatpack: { kicker: "Flat pack furniture", title: "Flat pack furniture", flat: true, text: "Pick a piece, change the size and wood, and see it in 3D. Every part is cut from flat sheets, so it ships flat and goes together with slots, tabs and a few bolts." },
+    mantel: { kicker: "Design your fireplace", title: "Fireplace mantel designer", mantel: true, text: "Enter your fireplace size and get mantel designs made to fit it, with bookcases, cabinets and paneling around it. Change anything you like, then send it to us for a price." },
     board: { kicker: "Design your board", title: "Cutting board designer", text: "Pick the size, shape and woods, add a juice groove or an engraving, and see your board in 3D. When it looks right, send it to us for a price." },
   };
   function designPage(r) {
@@ -615,6 +617,7 @@
   function mountDesigner(kind, item, code) {
     const d = DESIGN_PAGES[kind];
     if (d.flat) return openTool("design-app", "flatpack.js", (el) => window.FlatPack.mount(el, item, code));
+    if (d.mantel) return openTool("design-app", "mantel.js", (el) => window.Mantel.mount(el, item));
     if (d.slats) return openTool("design-app", "slats.js", (el) => window.Slats.mount(el));
     if (d.concept) return openTool("design-app", "concept.js", (el) => window.Concept.mount(el, kind), false);
     return openTool("design-app", "designers.js", (el) => window.Designers.mount(el, kind));
@@ -948,6 +951,7 @@
     if (window.FlatPack) window.FlatPack.unmount();
     if (window.Designers) window.Designers.unmount();
     if (window.Concept) window.Concept.unmount();
+    if (window.Mantel) window.Mantel.unmount();
     app.innerHTML = html;
     // home page clips start by themselves, silently; people who turned animations off get a still picture instead
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) app.querySelectorAll("video.auto").forEach((v) => { v.muted = true; v.play().catch(() => {}); });
