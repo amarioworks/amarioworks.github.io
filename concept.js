@@ -242,7 +242,7 @@
     if (!R3.r) return;
     const { cam, tgt, th, ph, dist } = R3;
     cam.position.set(tgt.x + dist * Math.sin(ph) * Math.cos(th), tgt.y + dist * Math.sin(ph) * Math.sin(th), tgt.z + dist * Math.cos(ph));
-    cam.lookAt(tgt); R3.r.render(R3.sc, cam);
+    cam.lookAt(tgt); Site.shift(R3, cam, tgt, (R3.minD || 30)); R3.r.render(R3.sc, cam);
   }
   function rebuild(keepView) {
     if (!R3.r || !el) return;
@@ -260,6 +260,7 @@
     R3.sun.position.set(c.x - R * 0.9, c.y - R * 1.3, c.z + R * 1.6); R3.sun.target.position.copy(c);
     const sh = R3.sun.shadow.camera; sh.left = sh.bottom = -R * 1.3; sh.right = sh.top = R * 1.3; sh.near = 1; sh.far = R * 6; sh.updateProjectionMatrix();
     R3.fill.position.set(c.x + R, c.y - R * 0.6, c.z + R * 0.4);
+    if (!keepView && R3.pan) R3.pan.set(0, 0, 0);
     R3.minD = R * 0.6; R3.maxD = R * 6;
     if (!keepView || keepView === "fit") { const asp = R3.cam.aspect || 1.3; R3.dist = R * (asp < 1 ? 3.3 : 2.5); if (!keepView) R3.th = -Math.PI / 2 - (isCab() ? 0.45 : 0.62); if (!keepView) R3.ph = isCab() ? 1.3 : 1.15; }
     else R3.dist = Math.min(R3.maxD, Math.max(R3.minD, R3.dist));
@@ -273,20 +274,21 @@
     ro && ro.disconnect();
     ro = new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; R3.r.setSize(w, h, false); R3.cam.aspect = w / Math.max(1, h); R3.cam.updateProjectionMatrix(); draw(); });
     ro.observe(view);
-    const pts = new Map(); let pinch = 0;
+    const pts = new Map(), pan = Site.panner(view, () => R3, draw, $("cz-reset")); let pinch = 0;
     view.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
     view.addEventListener("pointermove", (e) => {
       if (!pts.has(e.pointerId)) return;
       const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 1 && pan.one(e, e.clientX - px, e.clientY - py)) return;
       if (pts.size === 1) { R3.th -= (e.clientX - px) * 0.008; R3.ph = Math.min(1.52, Math.max(0.15, R3.ph - (e.clientY - py) * 0.008)); draw(); }
-      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { R3.dist = Math.min(R3.maxD, Math.max(R3.minD, R3.dist * pinch / d)); draw(); } pinch = d; }
+      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); pan.two(e.clientX - px, e.clientY - py); if (pinch) { R3.dist = Math.min(R3.maxD, Math.max(R3.minD, R3.dist * pinch / d)); draw(); } pinch = d; }
     });
     const up = (e) => { pts.delete(e.pointerId); pinch = 0; };
     view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
     view.addEventListener("wheel", (e) => { e.preventDefault(); R3.dist = Math.min(R3.maxD || 2000, Math.max(R3.minD || 10, R3.dist * Math.exp(e.deltaY * 0.001))); draw(); }, { passive: false });
   }
   function snapshot() {
-    return new Promise((res) => { draw(); R3.r.flush(); const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height; const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0); out.toBlob(res, "image/jpeg", 0.9); });
+    return new Promise((res) => { R3.still = true; draw(); R3.r.flush(); R3.still = false; const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height; const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0); out.toBlob(res, "image/jpeg", 0.9); });
   }
 
   /* ---------- UI ---------- */
@@ -393,7 +395,7 @@
             <div class="viewer" id="cz-view">
               <div class="vbar" id="cz-vbar" hidden></div>
               <div class="view-tabs"><span class="concept-tag">Concept sketch</span></div>
-              <div class="viewer-tools"><span class="pill">Drag to rotate · scroll or pinch to zoom</span><span class="pill"><button type="button" id="cz-reset">Reset view</button></span></div>
+              <div class="viewer-tools"><span class="pill">Drag to turn · scroll to zoom · right-drag to move</span><span class="pill"><button type="button" id="cz-reset">Reset view</button></span></div>
             </div>
           </div>
           <div style="display:grid;gap:22px;align-content:start;min-width:0">

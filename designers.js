@@ -469,7 +469,7 @@
     const { cam, tgt, th, ph, dist, sun, rim } = R3, L = Math.max(S.W, S.H) * 2;
     if (upright()) { const { yaw = 0, pitch = 0 } = R3; cam.up.set(0, 1, 0); cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), tgt.y + dist * Math.sin(pitch), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch)); }
     else cam.up.set(0, 0, 1), cam.position.set(tgt.x + dist * Math.sin(ph) * Math.cos(th), tgt.y + dist * Math.sin(ph) * Math.sin(th), tgt.z + dist * Math.cos(ph));
-    cam.lookAt(tgt);
+    cam.lookAt(tgt); Site.shift(R3, cam, tgt, L * 0.3);
     sun.position.set(tgt.x - L * 0.7, tgt.y + L * 0.9, tgt.z + L * 0.8);
     rim.position.set(tgt.x + L, tgt.y - L, tgt.z + L * 0.3);
     R3.r.render(R3.sc, cam);
@@ -480,14 +480,15 @@
     ro && ro.disconnect();
     ro = new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; R3.r.setSize(w, h, false); R3.cam.aspect = w / Math.max(1, h); R3.cam.updateProjectionMatrix(); draw(); });
     ro.observe(view);
-    const pts = new Map(); let pinch = 0;
+    const pts = new Map(), pan = Site.panner(view, () => R3, draw, $("dz-reset")); let pinch = 0;
     view.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
     view.addEventListener("pointermove", (e) => {
       if (!pts.has(e.pointerId)) return;
       const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 1 && pan.one(e, e.clientX - px, e.clientY - py)) return;
       if (pts.size === 1 && upright()) { R3.yaw = (R3.yaw || 0) - (e.clientX - px) * 0.008; R3.pitch = Math.min(1.45, Math.max(S.stand === "none" ? -1.45 : 0, (R3.pitch || 0) + (e.clientY - py) * 0.008)); draw(); }
       else if (pts.size === 1) { R3.th -= (e.clientX - px) * 0.008; R3.ph = Math.min(1.45, Math.max(0.02, R3.ph - (e.clientY - py) * 0.008)); draw(); }
-      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { R3.dist *= pinch / d; draw(); } pinch = d; }
+      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); pan.two(e.clientX - px, e.clientY - py); if (pinch) { R3.dist *= pinch / d; draw(); } pinch = d; }
     });
     const up = (e) => { pts.delete(e.pointerId); pinch = 0; };
     view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
@@ -521,6 +522,7 @@
     R3.tgt.set(W / 2, H / 2, -T / 2);
     const fit = Math.max(W / Math.min(1, R3.cam.aspect || 1), H) * 1.85;
     R3.minD = fit * 0.2; R3.maxD = fit * 3;
+    if (!keepView && R3.pan) R3.pan.set(0, 0, 0);
     if (!keepView) { R3.dist = upright() ? fit * 0.98 : fit; R3.th = -Math.PI / 2.1; R3.ph = 0.55; R3.yaw = 0.42; R3.pitch = S.stand === "none" ? 0.12 : 0.24; }
     draw();
   }
@@ -560,8 +562,7 @@
   /* ---------- outputs ---------- */
   function snapshot() {
     return new Promise((res) => {
-      draw();
-      R3.r.flush(); const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height;
+      R3.still = true; draw(); R3.r.flush(); R3.still = false; const cv = R3.r.domElement, out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height;
       const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, out.width, out.height); x.drawImage(cv, 0, 0);
       out.toBlob(res, "image/jpeg", 0.9);
     });
@@ -646,7 +647,7 @@
     view = v;
     el.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
     if (R3.r) R3.r.domElement.style.visibility = v === "3d" ? "" : "hidden";
-    $("dz-hint").textContent = v === "3d" ? "Drag to rotate · scroll or pinch to zoom" : S.cut ? "Drag to move · corner resizes · overlap pieces to join them · × deletes" : "Drag to move · corner resizes · side bars stretch a picture · × deletes";
+    $("dz-hint").textContent = v === "3d" ? "Drag to turn · scroll to zoom · right-drag to move" : S.cut ? "Drag to move · corner resizes · overlap pieces to join them · × deletes" : "Drag to move · corner resizes · side bars stretch a picture · × deletes";
     drawArrange();
   }
   function arrangeEvents() {
@@ -936,7 +937,7 @@
           <div class="vbar" id="dz-vbar" hidden></div>
           <div class="viewer-busy" id="dz-busy" hidden><div class="busy-box"><span id="dz-busy-t"></span><div class="pbar" id="dz-pbar"><i></i></div><div class="ppct" id="dz-ppct"></div></div></div>
           <div class="view-tabs"><button type="button" class="on" data-view="3d">3D view</button><button type="button" data-view="arrange">Arrange</button></div>
-          <div class="viewer-tools"><span class="pill" id="dz-hint">Drag to rotate · scroll or pinch to zoom</span><span class="pill"><button type="button" id="dz-reset">Reset</button></span></div>
+          <div class="viewer-tools"><span class="pill" id="dz-hint">Drag to turn · scroll to zoom · right-drag to move</span><span class="pill"><button type="button" id="dz-reset">Reset</button></span></div>
         </div>
       </div>
       <div class="panel">

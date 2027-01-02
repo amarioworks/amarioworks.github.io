@@ -897,3 +897,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .mt-drop { width: 100%; font: inherit; color: inherit; }
 @media (max-width: 560px) { .mt-ideas { grid-template-columns: repeat(2, 1fr); } #mt-more { width: 100%; } }
 #mt-top details.more, #mt-controls details.more { margin-top: 14px; }
+.viewer.moving, .viewer.moving * { cursor: move !important; } .viewer.moving button { cursor: pointer !important; }
+.viewer-tools .pan-btn { margin-right: 10px; } .viewer-tools .pill.views .pan-btn { margin-right: 0; } .viewer-tools .pan-btn.on { color: var(--accent-ink); background: var(--accent); box-shadow: 0 0 0 5px var(--accent); border-radius: 99px; }
+.viewer-tools .pill.views .pan-btn.on { box-shadow: none; }
+.viewer-tools .pill { white-space: nowrap; }
+@media (max-width: 600px) { .viewer-tools { flex-wrap: wrap; row-gap: 6px; } }

@@ -263,7 +263,7 @@
   function draw() {
     if (!R.r || !R.g) return;
     const { cam, tgt, dist, yaw, pitch } = R;
-    cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), Math.max(2, tgt.y + dist * Math.sin(pitch)), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch)); cam.lookAt(tgt); R.r.render(R.sc, cam);
+    cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), Math.max(2, tgt.y + dist * Math.sin(pitch)), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch)); cam.lookAt(tgt); Site.shift(R, cam, tgt, Math.max(S.W, S.H) * 0.6); if (R.pan && cam.position.y < 2) { R.pan.y += 2 - cam.position.y; cam.position.y = 2; } R.r.render(R.sc, cam);
   }
   function slatMesh(list, wide = S.t, mat, v = S.dir === "v", foot = 0) {
     let nv = 0, ni = 0; for (const p of list) { const m = p.pts.length; nv += m * 6 + 8; ni += (m - 1) * 18 + 12; }
@@ -318,7 +318,7 @@
   }
   function view(k, quiet) {
     R.view = k; const a = R.cam.aspect || 1.3, need = Math.max(S.H * 1.34, S.W * (k === "side" ? 0.8 : 1.2) / a);
-    [R.yaw, R.pitch] = { angle: [-0.62, 0.09], front: [0, 0], side: [-1.22, 0.05] }[k]; R.dist = need / 2 / Math.tan(15 * Math.PI / 180) + 8; R.tgt.set(S.W / 2, S.H * 0.49, 2);
+    [R.yaw, R.pitch] = { angle: [-0.62, 0.09], front: [0, 0], side: [-1.22, 0.05] }[k]; R.dist = need / 2 / Math.tan(15 * Math.PI / 180) + 8; R.tgt.set(S.W / 2, S.H * 0.49, 2); if (R.pan) R.pan.set(0, 0, 0);
     if (!quiet) draw();
   }
   function mark() {      // the picked thing: a box around it in the 3D view, and its buttons
@@ -334,7 +334,7 @@
   function attach() {
     const v = $("sl-view"); v.prepend(R.r.domElement); ro && ro.disconnect();
     let first = true; ro = new ResizeObserver(() => { const w = v.clientWidth, h = v.clientHeight; R.r.setSize(w, h, false); R.cam.aspect = w / Math.max(1, h); R.cam.updateProjectionMatrix(); if (first && R.g) { first = false; view(R.view || "angle", true); } draw(); }); ro.observe(v);
-    const pts = new Map(), ray = new THREE.Raycaster(); let pinch = 0;
+    const pts = new Map(), ray = new THREE.Raycaster(), pan = Site.panner(v, () => R, draw, $("sl-tools").querySelector('[data-view="angle"]')); let pinch = 0;
     const aim = (e) => { const b = v.getBoundingClientRect(); ray.setFromCamera({ x: (e.clientX - b.left) / b.width * 2 - 1, y: 1 - (e.clientY - b.top) / b.height * 2 }, R.cam); return ray; };
     const onWall = (e, z) => aim(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3());
     let tap = null;      // where a press started and what was under it; it only counts as a click if the finger stays put
@@ -344,8 +344,8 @@
       const b = benches().find((q) => p.y < q.h + 2 && p.x > q.x - q.ease * 0.5 && p.x < q.x + q.w + q.ease * 0.5); return b ? { k: "i" + S.items.indexOf(b), q: b, z: p.z } : null;
     };
     v.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button, .sl-bar")) return; v.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); if (drag) end3d(); tap = null; if (pts.size > 1) return;
-      const hit = under3d(e); tap = { x: e.clientX, y: e.clientY, hit }; if (hit && hit.k === S.open) { const p = onWall(e, hit.z); if (p) { drag = { ...hit, dx: p.x - hit.q.x, dy: p.y - hit.q.y, was: now() }; v.style.cursor = "grabbing"; } }
+      if (e.target.closest("button, .sl-bar")) return; v.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); if (drag) end3d(); tap = null; if (pts.size > 1 || (e.pointerType === "mouse" && e.button)) return;
+      const hit = under3d(e); tap = { x: e.clientX, y: e.clientY, hit }; if (hit && hit.k === S.open && !pan.on(e)) { const p = onWall(e, hit.z); if (p) { drag = { ...hit, dx: p.x - hit.q.x, dy: p.y - hit.q.y, was: now() }; v.style.cursor = "grabbing"; } }
     });
     const end3d = () => { const d = drag; drag = null; if (d && d.did) { remember(d.was); later(true, 0); } };
     v.addEventListener("pointermove", (e) => {
@@ -356,8 +356,9 @@
         q.x = clamp(nearest(p.x - drag.dx), 0, Math.max(0, S.W - w)); q.y = clamp(nearest(p.y - drag.dy), 0, Math.max(0, S.H - h)); if (Math.abs(q.x + w / 2 - S.W / 2) < 1.5) q.x = r1((S.W - w) / 2); if (!drag.m) fit(q);
         sync(); if (!drag.busy) { const d = drag; d.busy = true; requestAnimationFrame(() => { d.busy = false; rebuild(true); }); }
       }
+      else if (pts.size === 1 && pan.one(e, e.clientX - px, e.clientY - py)) return;
       else if (pts.size === 1) { R.yaw = clamp(R.yaw - (e.clientX - px) * 0.007, -1.45, 1.45); R.pitch = clamp(R.pitch + (e.clientY - py) * 0.006, -0.15, 1.2); draw(); }
-      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { R.dist = clamp(R.dist * pinch / d, 40, 1800); draw(); } pinch = d; }
+      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); pan.two(e.clientX - px, e.clientY - py); if (pinch) { R.dist = clamp(R.dist * pinch / d, 40, 1800); draw(); } pinch = d; }
     });
     const up = (e) => { pts.delete(e.pointerId); pinch = 0; if (tap && e.type === "pointerup") pickCard(tap.hit ? tap.hit.k : ""); tap = null; end3d(); }; v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up);
     v.addEventListener("wheel", (e) => { e.preventDefault(); R.dist = clamp(R.dist * Math.exp(e.deltaY * 0.001), 40, 1800); draw(); }, { passive: false });

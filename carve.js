@@ -945,13 +945,14 @@
       R3.cam.aspect = w / Math.max(1, h); R3.cam.updateProjectionMatrix(); draw();
     });
     ro.observe(view);
-    const pts = new Map(); let pinch = 0;
+    const pts = new Map(), pan = Site.panner(view, () => R3, draw, $("cv-reset")); let pinch = 0;
     view.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
     view.addEventListener("pointermove", (e) => {
       if (!pts.has(e.pointerId)) return;
       const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
-      if (pts.size === 1) { cancelAnimationFrame(R3.anim); markView(""); R3.yaw = Math.min(1.45, Math.max(-1.45, R3.yaw - (e.clientX - px) * 0.008)); R3.pitch = Math.min(1.45, Math.max(-1.45, R3.pitch + (e.clientY - py) * 0.008)); draw(); }
-      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { R3.dist *= pinch / d; draw(); } pinch = d; }
+      if (pts.size === 1 && pan.one(e, e.clientX - px, e.clientY - py)) cancelAnimationFrame(R3.anim);
+      else if (pts.size === 1) { cancelAnimationFrame(R3.anim); markView(""); R3.yaw = Math.min(1.45, Math.max(-1.45, R3.yaw - (e.clientX - px) * 0.008)); R3.pitch = Math.min(1.45, Math.max(-1.45, R3.pitch + (e.clientY - py) * 0.008)); draw(); }
+      else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); pan.two(e.clientX - px, e.clientY - py); if (pinch) { R3.dist *= pinch / d; draw(); } pinch = d; }
     });
     const up = (e) => { pts.delete(e.pointerId); pinch = 0; };
     view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
@@ -962,7 +963,7 @@
   function goView(k) {   // glide to a preset view
     const [y1, p1] = VIEWS[k], y0 = R3.yaw, p0 = R3.pitch, d0 = R3.dist, d1 = R3.fit || R3.dist, t0 = performance.now();
     cancelAnimationFrame(R3.anim); markView(k);
-    const step = (now) => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); R3.yaw = y0 + (y1 - y0) * e; R3.pitch = p0 + (p1 - p0) * e; R3.dist = d0 + (d1 - d0) * e; draw(); if (t < 1) R3.anim = requestAnimationFrame(step); };
+    const step = (now) => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); R3.yaw = y0 + (y1 - y0) * e; R3.pitch = p0 + (p1 - p0) * e; R3.dist = d0 + (d1 - d0) * e; if (R3.pan) R3.pan.multiplyScalar(t < 1 ? 1 - e : 0); draw(); if (t < 1) R3.anim = requestAnimationFrame(step); };
     R3.anim = requestAnimationFrame(step);
   }
   function draw() {
@@ -970,7 +971,7 @@
     // the piece is looked at like a picture: it always stays upright, dragging only turns it left/right or tips it back
     const { cam, tgt, yaw, pitch, dist, sun, rim } = R3, L = Math.max(S.gW || S.W, S.gH || S.H) * 2;
     cam.position.set(tgt.x + dist * Math.sin(yaw) * Math.cos(pitch), tgt.y - dist * Math.sin(pitch), tgt.z + dist * Math.cos(yaw) * Math.cos(pitch));
-    cam.lookAt(tgt);
+    cam.lookAt(tgt); Site.shift(R3, cam, tgt, L * 0.3);
     sun.position.set(tgt.x - L * 0.75, tgt.y + L * 0.95, tgt.z + L * 0.42);   // low, raking light shows the relief like a shop light
     rim.position.set(tgt.x + L, tgt.y - L, tgt.z + L * 0.3);
     R3.r.render(R3.sc, cam);
@@ -1023,7 +1024,7 @@
   function snapshot() {
     return new Promise((res) => {
       const r = R3.r, cv = r.domElement; r.flush && r.flush(); const w = cv.width, h = cv.height;
-      draw(); r.flush && r.flush();
+      R3.still = true; draw(); r.flush && r.flush(); R3.still = false;
       const out = document.createElement("canvas"); out.width = w; out.height = h;
       const x = out.getContext("2d"); x.fillStyle = Site.stageColor(); x.fillRect(0, 0, w, h); x.drawImage(cv, 0, 0);
       out.toBlob(res, "image/jpeg", 0.9);
@@ -1229,7 +1230,7 @@
           <div class="cv-ar" id="cv-ar" tabindex="0" aria-label="Arrange the pieces: drag to move, corner to resize, top handle to turn" hidden><canvas id="cv-ar-c" class="arrange-c"></canvas><div class="ar-box" id="cv-ar-b" hidden><i data-h="turn"></i><b data-h="size" style="left:0;top:0"></b><b data-h="size" style="left:100%;top:0"></b><b data-h="size" style="left:0;top:100%"></b><b data-h="size" style="left:100%;top:100%"></b></div><div class="ar-empty" id="cv-ar-e">Add text, a shape or a picture, then drag it where you want it.</div><span class="ar-tip">Drag to move · corners to size · top dot to turn</span></div>
           <div class="viewer-note" id="cv-vnote" hidden></div>
           <div class="viewer-busy" id="cv-busy" hidden><div class="busy-box"><span id="cv-busy-t"></span><div class="pbar" id="cv-pbar"><i></i></div><div class="ppct" id="cv-ppct"></div></div></div>
-          <div class="viewer-tools"><span class="pill views" title="Drag to turn it · scroll or pinch to zoom">${Object.entries(VIEWS).map(([k, v]) => `<button type="button" data-view="${k}">${v[2]}</button>`).join("")}</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
+          <div class="viewer-tools"><span class="pill views" title="Drag to turn it · scroll or pinch to zoom · right-drag or two fingers to move">${Object.entries(VIEWS).map(([k, v]) => `<button type="button" data-view="${k}">${v[2]}</button>`).join("")}</span><span class="pill"><button type="button" id="cv-reset">Reset view</button></span></div>
         </div>
         <div class="minis" id="cv-minis" style="grid-template-columns:1fr 1fr" hidden>
           <figure><canvas id="cv-m-photo"></canvas>Your picture (background removed shows as dark squares)</figure>

@@ -836,6 +836,16 @@
       r.before(wrap);
     }
   };
+  // moving a 3D view sideways. shift() goes after cam.lookAt and slides the camera without turning it; lim keeps the piece from being lost off the edge
+  Site.shift = (R, cam, tgt, lim) => { R.look = cam.position.distanceTo(tgt); if (R.pan && !R.still) { R.pan.clampLength(0, lim); cam.position.add(R.pan); } };
+  // two fingers, a right or middle drag, or shift and drag move the view. The Move button makes a plain drag do it
+  Site.panner = (view, get, draw, reset) => {
+    let mode = false; const by = (dx, dy) => { const R = get(), cam = R.cam; if (!cam || !R.look) return; cam.updateMatrixWorld(); const u = 2 * R.look * Math.tan(cam.fov * Math.PI / 360) / Math.max(1, view.clientHeight), e = cam.matrixWorld.elements; R.pan = R.pan || new THREE.Vector3(); R.pan.x += (e[4] * dy - e[0] * dx) * u; R.pan.y += (e[5] * dy - e[1] * dx) * u; R.pan.z += (e[6] * dy - e[2] * dx) * u; draw(); };
+    const on = (e) => mode || e.shiftKey || (e.buttons & 6) > 0;
+    const b = document.createElement("button"); b.type = "button"; b.className = "pan-btn"; b.textContent = "Move"; b.title = "Drag to move the view instead of turning it. Two fingers or a right-click drag work any time."; b.setAttribute("aria-pressed", "false"); b.addEventListener("click", () => { mode = !mode; b.classList.toggle("on", mode); b.setAttribute("aria-pressed", String(mode)); view.classList.toggle("moving", mode); });
+    view.classList.remove("moving"); if (reset) { view.querySelectorAll(".pan-btn").forEach((o) => o.remove()); reset.before(b); } view.addEventListener("contextmenu", (e) => e.preventDefault()); view.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });
+    return { on, one: (e, dx, dy) => { if (!on(e)) return false; by(dx, dy); return true; }, two: (dx, dy) => by(dx / 2, dy / 2) };
+  };
   // redraw while a slider moves: as often as the device can keep up. If one redraw takes longer than `slow`, wait for a pause in the drag instead
   Site.live = (fn, slow = 350) => {
     let t = 0, busy = false, next = null, cost = 0, end = 0;
