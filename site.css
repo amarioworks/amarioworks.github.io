@@ -902,3 +902,4 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .viewer-tools .pill.views .pan-btn.on { box-shadow: none; }
 .viewer-tools .pill { white-space: nowrap; }
 @media (max-width: 600px) { .viewer-tools { flex-wrap: wrap; row-gap: 6px; } }
+@media (max-width: 560px) { #mt-styles { grid-template-columns: repeat(3, 1fr); gap: 8px; } #mt-styles b { font-size: 11px; padding: 6px 7px 7px; line-height: 1.3; } }
